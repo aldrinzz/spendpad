@@ -10,7 +10,8 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="LavishTracker">
-  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <!-- The app fills the whole screen on iPhone: the status bar (clock, battery) is drawn over it. -->
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -36,35 +37,34 @@
 
     <section class="info">
       <div id="alerts" class="alerts"></div>
-      <button id="todayCard" class="today press" type="button" data-sheet="today">
-        <span class="today-head"><span id="todayLabel" class="label">Left today</span><span id="todaySpent" class="spent"></span></span>
-        <span id="todayLeft" class="today-num">₹0</span>
-        <span id="todayBreak" class="today-break"></span>
-        <!-- Drains as today's money is spent. -->
-        <span class="ring" aria-hidden="true">
-          <svg viewBox="0 0 100 100"><circle class="ring-track" cx="50" cy="50" r="42"/><circle id="ringArc" class="ring-arc" cx="50" cy="50" r="42"/></svg>
-          <span class="ring-txt"><b id="ringPct">100%</b><small id="ringSub">left</small></span>
-        </span>
-      </button>
-
-      <button id="salaryTile" class="tile wide press" type="button" data-sheet="salary">
-        <span class="tile-main"><span class="label">Bank balance</span><span id="salaryLeft" class="value">₹0</span></span>
-        <span id="salaryTotal" class="tile-side"></span>
-      </button>
-
-      <div class="tiles">
-        <button id="cardTile" class="tile press" type="button" data-sheet="card">
-          <span class="label">Card owed</span>
-          <span id="cardOwed" class="value">₹0</span>
-          <span id="cardDue" class="sub"></span>
-          <span class="bar util"><i id="utilBar"></i></span>
-          <span id="cardUtil" class="sub"></span>
+      <div class="hero">
+        <!-- Today: what's left, inside a dial that drains (green → amber → red) as it's spent. -->
+        <button id="todayCard" class="today press" type="button" data-sheet="today">
+          <span class="dial">
+            <svg viewBox="0 0 100 100" aria-hidden="true"><circle class="ring-track" cx="50" cy="50" r="44"/><circle id="ringArc" class="ring-arc" cx="50" cy="50" r="44"/></svg>
+            <span class="dial-in">
+              <span id="todayLeft" class="today-num">₹0</span>
+              <span id="todayLabel" class="dial-label">left today</span>
+              <span id="todaySpent" class="dial-spent"></span>
+            </span>
+          </span>
+          <span id="todayBreak" class="today-break"></span>
         </button>
-        <button id="piggyTile" class="tile piggy press" type="button" data-sheet="piggy">
-          <span class="label">Piggy bank</span>
-          <span id="piggyVal" class="value">₹0</span>
-          <span id="piggySub" class="sub"></span>
-          <!-- Fills up as the piggy bank grows; a coin drops in each morning. -->
+        <div class="side">
+          <button id="salaryTile" class="tile mini press" type="button" data-sheet="salary">
+            <span class="label">Bank balance</span>
+            <span id="salaryLeft" class="value">₹0</span>
+          </button>
+          <button id="cardTile" class="tile mini press" type="button" data-sheet="card">
+            <span class="label">Card owed</span>
+            <span id="cardOwed" class="value">₹0</span>
+            <span id="cardDue" class="sub"></span>
+          </button>
+          <button id="piggyTile" class="tile mini piggy press" type="button" data-sheet="piggy">
+            <span class="label">Piggy bank</span>
+            <span id="piggyVal" class="value">₹0</span>
+            <span id="piggySub" class="sub"></span>
+            <!-- Fills up as the piggy bank grows; a coin drops in each morning. -->
           <svg class="pig" viewBox="0 0 64 50" aria-hidden="true">
             <defs>
               <clipPath id="pigClip">
@@ -80,8 +80,11 @@
             <circle class="pig-nose" cx="56.5" cy="26" r="1"/><circle class="pig-nose" cx="59.5" cy="26" r="1"/>
             <circle id="pigCoin" class="pig-coin" cx="29.5" cy="4" r="4"/>
           </svg>
-        </button>
+          </button>
+        </div>
       </div>
+      <!-- The month's last day: use its piggy bank next month? -->
+      <div id="asks" class="asks"></div>
     </section>
 
     <section class="entry">
@@ -122,6 +125,10 @@
       </div>
     </section>
   </main>
+
+  <!-- Elements an older app.js looks for, so a half-updated phone shows something instead of nothing.
+       Kept out of sight with a style (an older app.js un-hides #utilBar's parent and #cardUtil). -->
+  <div hidden aria-hidden="true" style="display:none"><i id="todayBar"></i><i id="nextLabel"></i><i id="nextLimit"></i><i id="emerg"></i><i id="emergSub"></i><i id="salaryTotal"></i><span><i id="utilBar"></i></span><i id="cardUtil"></i><i id="ringPct"></i><i id="ringSub"></i></div>
 
   <div id="toast" class="toast" role="status"></div>
 

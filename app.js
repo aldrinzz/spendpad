@@ -4,14 +4,30 @@
   'use strict';
 
   const B = window.Budget, Ask = window.Ask;
+  // An update arriving on a weak connection can leave the phone with some new files and some old ones. This
+  // version needs the matching budget.js and index.html: if they aren't there, drop the cached copies and load
+  // again from the network (once per tab, so a real outage can't loop).
+  const fits = B && typeof B.dayRun === 'function' && typeof B.piggy === 'function' && typeof B.dailyLimitFor === 'function'
+    && ['ringArc', 'piggyVal', 'asks', 'pigFill'].every(id => document.getElementById(id));
+  if (!fits) {
+    let again = false;
+    try { again = !sessionStorage.getItem('spendpad.healed'); sessionStorage.setItem('spendpad.healed', '1'); } catch (e) { /* no storage: don't loop */ }
+    if (again) {
+      (window.caches ? caches.keys().then(keys => Promise.all(keys.map(k => caches.delete(k)))) : Promise.resolve())
+        .catch(() => {}).then(() => location.reload());
+    } else if (navigator.serviceWorker) navigator.serviceWorker.addEventListener('controllerchange', () => location.reload());
+    return;
+  }
+  try { sessionStorage.removeItem('spendpad.healed'); } catch (e) { /* no storage */ }
   const $ = sel => document.querySelector(sel);
   const $$ = sel => document.querySelectorAll(sel);
-  // Whole rupees as ₹500; amounts with paise as ₹99.50.
+  // Whole rupees as ₹500; amounts with paise as ₹99.50. A word joiner (U+2060) keeps a minus with its ₹
+  // when a line wraps.
   const inr = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 0 });
   const inr2 = new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const money = n => {
     const v = Math.round(n * 100) / 100, a = Math.abs(v);
-    return (v < 0 ? '−₹' : '₹') + (a % 1 ? inr2.format(a) : inr.format(a));
+    return (v < 0 ? '−\u2060₹' : '₹') + (a % 1 ? inr2.format(a) : inr.format(a));
   };
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -102,31 +118,29 @@
     return e;
   }
   // Deletes are kept as a flag (not removed) so the other phone learns about them.
-  function setDeleted(id, deleted) {
+  // An edit to a spend that's already in the sheet remembers the spend as it was before this phone's first
+  // unsent edit, and which fields changed, so a different edit made on the other phone meanwhile isn't lost.
+  function editEntry(id, field, value) {
     const e = data.entries[id];
     if (!e) return;
-    e.deleted = deleted;
-    e.t = Date.now();
-    data.dirty.entries[id] = true;
+    const cur = data.dirty.entries[id];
+    if (cur !== true) {
+      const d = cur && cur.base ? cur : { base: Object.assign({}, e), fields: [] };
+      if (!d.fields.includes(field)) d.fields.push(field);
+      data.dirty.entries[id] = d;
+    }
+    e[field] = value;
+    e.t = Math.max(Date.now(), (e.t || 0) + 1);
     changed();
   }
-  function setNote(id, note) {
-    const e = data.entries[id];
-    if (!e) return;
-    e.note = note || '';
-    e.t = Date.now();
-    data.dirty.entries[id] = true;
-    changed();
-  }
+  // The sheet keeps a missing note as '', a missing type as 'spend' and deleted as true or false, so a field
+  // counts as unchanged when it's the same that way (a spend typed on the keypad has no note at all).
+  const sheetValue = (f, v) => (f === 'note' ? (v ? String(v) : '') : f === 'type' ? String(v || 'spend') : f === 'deleted' ? v === true || v === 'true' : v);
+  const sameField = (f, a, b) => sheetValue(f, a) === sheetValue(f, b);
+  function setDeleted(id, deleted) { editEntry(id, 'deleted', deleted); }
+  function setNote(id, note) { editEntry(id, 'note', note || ''); }
   // A spend just entered can be switched to "from next month's money" ('advance') and back, from the strip.
-  function setType(id, type) {
-    const e = data.entries[id];
-    if (!e) return;
-    e.type = type;
-    e.t = Date.now();
-    data.dirty.entries[id] = true;
-    changed();
-  }
+  function setType(id, type) { editEntry(id, 'type', type); }
   function setSettings(pairs) {
     const t = Date.now();
     for (const k in pairs) {
@@ -146,7 +160,9 @@
   let view = null;      // last computed numbers
   let countDelay = 0;   // lets the big number wait for the flying amount to land
 
-  const RING = 2 * Math.PI * 42; // the ring's length (r = 42)
+  const RING = 2 * Math.PI * 44; // the dial's length (r = 44)
+  // The dial's colour: green while most of today is left, through amber, to red as it runs out.
+  const dialHue = f => (f >= 0.6 ? 150 : f >= 0.25 ? 38 + (f - 0.25) / 0.35 * 112 : -4 + f / 0.25 * 42);
   function render(animate) {
     const day = B.today();
     view = B.compute(data, day);
@@ -157,40 +173,37 @@
 
     const over = d.left < 0;
     const frac = d.available > 0 ? Math.min(1, d.spent / d.available) : 1;
-    $('#todayLabel').textContent = over ? 'Over today’s limit by' : 'Left today';
+    $('#todayLabel').textContent = over ? 'over today' : 'left today';
     countTo($('#todayLeft'), d.left, animate, n => money(Math.abs(n)));
+    const leftText = money(Math.abs(d.left));
+    $('#todayLeft').classList.toggle('long', leftText.length > 7 && leftText.length <= 9);
+    $('#todayLeft').classList.toggle('xlong', leftText.length > 9);
     $('#todayBreak').innerHTML = breakdownHTML(d);
     $('#todaySpent').textContent = d.spent ? money(d.spent) + ' spent' : '';
     // The ring: how much of today's money is still there.
     const leftFrac = d.available > 0 ? Math.max(0, Math.min(1, d.left / d.available)) : 0;
     $('#ringArc').style.strokeDashoffset = String(RING * (1 - leftFrac));
     $('#ringArc').classList.toggle('empty', leftFrac === 0);
-    $('#ringPct').textContent = Math.round(leftFrac * 100) + '%';
+    $('#todayCard').style.setProperty('--dial-h', dialHue(leftFrac).toFixed(1));
+    $('#todayCard').dataset.left = String(Math.round(leftFrac * 100));
     $('#todayCard').classList.toggle('over', over);
     $('#todayCard').classList.toggle('warn', !over && frac >= 0.8);
 
     countTo($('#salaryLeft'), s.left, animate);
     $('#salaryLeft').classList.toggle('neg', s.left < 0);
-    $('#salaryTotal').innerHTML = s.inStart
-      ? `started with <b>${money(s.opening + s.fixed)}</b> on ${fmtDate(s.startDate)}<br>salaries from 1 ${monthName(d.nextMonth.month).slice(0, 3)}`
-      : `salary <b>${money(s.total)}</b><br>${esc(cfg.name1)} <b>${money(s.s1)}</b> + ${esc(cfg.name2)} <b>${money(s.s2)}</b>`;
 
     countTo($('#cardOwed'), c.owed, animate);
     // Each bill is paid the day it's generated (the statement day), so that's the day shown.
     $('#cardDue').textContent = c.bill.overdue ? 'Overdue since ' + fmtDate(c.bill.overdueSince)
       : c.bill.left > 0 ? 'Bill out · pay it now' : 'Pay on ' + fmtDate(payDay(c)) + ' · ' + inDays(c.cycle.closesIn + 1);
-    $('#cardTile').classList.toggle('alert', c.bill.overdue);
-    const u = c.util, uFrac = u.safe ? u.used / u.safe : 0;
-    $('#utilBar').parentNode.hidden = $('#cardUtil').hidden = !u.limit;
-    $('#utilBar').style.width = Math.min(1, uFrac) * 100 + '%';
-    $('#utilBar').className = uFrac > 1 ? 'bad' : uFrac >= 0.8 ? 'warn' : '';
-    $('#cardUtil').textContent = `${pctText(u)} of limit · ` + (u.room >= 0 ? `${money(u.room)} to ${u.safePct}%` : `${money(-u.room)} over ${u.safePct}%`);
+    $('#cardTile').classList.toggle('overdue', c.bill.overdue);
     paintPiggy(animate);
 
     countTo($('#cycleCard'), c.cycle.card, animate);
     countTo($('#cycleUpi'), c.cycle.upi, animate);
     countTo($('#monthBank'), s.bank, animate);
-    $('#whoChip').textContent = cfg['name' + device.owner];
+    const who = cfg['name' + device.owner];
+    if ($('#whoChip').textContent !== who) { $('#whoChip').textContent = who; fitAmount(); }
     paintAlerts(B.alerts(view, day), day);
 
     if (sheetName) keepSheetFresh();
@@ -203,7 +216,8 @@
   function paintPiggy(animate) {
     const p = view.piggy;
     countTo($('#piggyVal'), p.open ? p.toSpend : p.total, animate);
-    $('#piggySub').textContent = p.open ? `to spend · ${money(p.growing)} new` : p.perDay ? `+${money(p.perDay)} a day` : 'grows with what’s left';
+    $('#piggyVal').classList.toggle('long', money(p.open ? p.toSpend : p.total).length >= 11);
+    $('#piggySub').innerHTML = p.open ? `to spend · <span class="nw">+${money(p.growing)}</span>` : p.perDay ? `<span class="nw">+${money(p.perDay)}</span> a day` : 'grows with what’s left';
     const frac = p.open ? (p.saved > 0 ? p.growing / p.saved : 0) : (p.endOfMonth > 0 ? p.total / p.endOfMonth : 0);
     $('#pigFill').style.transform = `translateY(${(47 - Math.max(0, Math.min(1, frac)) * 41).toFixed(2)}px)`;
   }
@@ -216,6 +230,23 @@
     toast(v === 'use' ? `${monthName(p.month)}’s piggy bank is yours to spend in ${monthName(p.next)}` : `Added to ${monthName(p.next)}’s piggy bank`);
     if (sheetName) refreshSheet();
   }
+
+  // ---------- which version each phone runs ----------
+  // Each phone notes (synced) that it runs this version. "Spread it" is only offered once another phone has
+  // too: an older version leaves a spread spend out of all its numbers.
+  // A phone set up again (its storage cleared, so no sync key yet) gets a new id, and rows written before then
+  // may be its own old ones: only a row written since counts. The other phone writes its row again when it
+  // sees a phone set up after its row was written, so that happens on its next sync.
+  const APP_VERSION = 31;
+  if (!device.id) { device.id = Math.random().toString(36).slice(2, 10) + Date.now().toString(36); device.since = device.syncKey ? 0 : Date.now(); saveDevice(); }
+  const otherRows = () => Object.keys(data.settings).filter(k => k.startsWith('seen:') && k !== 'seen:' + device.id).map(k => (data.settings[k] || {}).v || {});
+  function noteVersion() {
+    const k = 'seen:' + device.id, cur = (data.settings[k] || {}).v;
+    // Written after the newest phone's set-up even if the clocks differ a little, so it's written once.
+    const newest = Math.max(0, ...otherRows().map(o => o.since || 0)), joined = !!cur && newest > (cur.at || 0);
+    if (!cur || cur.v < APP_VERSION || joined || Date.now() - (cur.at || 0) > 7 * 864e5) setSettings({ [k]: { v: APP_VERSION, at: Math.max(Date.now(), newest + 1), since: device.since || 0 } });
+  }
+  const otherPhoneReady = () => !device.syncKey || otherRows().some(o => (o.v || 0) >= APP_VERSION && (o.at || 0) >= (device.since || 0));
 
   // ---------- little moments ----------
   // A coin drops into the pig (each morning, and when a spend is paid from it), and the pig wobbles.
@@ -247,10 +278,16 @@
     if (!view || document.hidden || device.momentDay === view.day) return;
     device.momentDay = view.day;
     saveDevice();
-    const y = view.daily.history.find(h => h.date === B.addDays(view.day, -1));
+    const yd = B.addDays(view.day, -1), st = view.cfg.start;
+    let y = view.daily.history.find(h => h.date === yd);
+    // On the 1st, yesterday is last month's last day (unless the app started counting today).
+    if (!y && st.date && yd >= st.date) y = B.compute(data, yd).daily;
     let wait = 350;
-    if (y && y.left >= 0) {
-      setTimeout(() => { sparkle(); buzz(20); toast(`Under the limit yesterday · ${money(y.left)} carried over`); }, wait);
+    // A day that spread a spend went over, even though it shows ₹0 left.
+    if (y && y.left >= 0 && !(y.borrowed > 0)) {
+      // On the 1st, yesterday's money only carried if both months have a set limit.
+      const carried = y.date && B.monthOf(y.date) === view.daily.month ? true : Math.abs((view.daily.carry || 0) - y.left) < 0.01;
+      setTimeout(() => { sparkle(); buzz(20); toast(carried ? `Under the limit yesterday · ${money(y.left)} carried over` : 'Under the limit yesterday'); }, wait);
       wait += 900;
     }
     if (view.piggy.perDay > 0) setTimeout(coinDrop, wait);
@@ -281,16 +318,41 @@
   }
 
   // "₹631 + ₹100 carried over" / "₹631 − ₹200 overspent": the month's fixed daily limit plus what earlier days left.
-  const withCarry = (limit, carry) => carry
-    ? `${money(limit)} ${carry > 0 ? '+' : '−'} ${money(Math.abs(carry))}`
-    : money(limit);
   function breakdownHTML(d) {
+    const more = !!(d.in || d.repay || d.borrowed);
     const moneyIn = d.in ? ` + <b class="pos">${money(d.in)}</b> in` : '';
-    if (!d.carry) return d.in ? `<b>${money(d.limit)}</b>${moneyIn}` : `Daily limit <b>${money(d.limit)}</b>`;
+    const repay = d.repay ? ` − <b class="neg">${money(d.repay)}</b> paying back` : '';
+    const spread = d.borrowed ? ` + <b>${money(d.borrowed)}</b> spread` : '';
+    if (!d.carry) return more ? `<b>${money(d.limit)}</b>${repay}${spread}${moneyIn}` : `Daily limit <b>${money(d.limit)}</b>`;
     const plus = d.carry > 0;
-    // With money in on the line too, the shorter words keep it to one line on a phone.
-    const label = plus ? (d.in ? 'carried' : 'carried over') : (d.in ? 'over' : 'overspent');
-    return `<b>${money(d.limit)}</b> ${plus ? '+' : '−'} <b class="${plus ? 'pos' : 'neg'}">${money(Math.abs(d.carry))}</b> ${label}${moneyIn}`;
+    // With more on the line, the shorter words keep it to as few lines as possible on a phone.
+    const label = plus ? (more ? 'carried' : 'carried over') : (more ? 'over' : 'overspent');
+    return `<b>${money(d.limit)}</b> ${plus ? '+' : '−'} <b class="${plus ? 'pos' : 'neg'}">${money(Math.abs(d.carry))}</b> ${label}${repay}${spread}${moneyIn}`;
+  }
+  // The same as a sum, for the Daily limit screen: "₹1,000 + ₹650 − ₹700 paying back = ₹950".
+  function dayEquation(d) {
+    let s = money(d.limit);
+    if (d.carry) s += ` ${d.carry > 0 ? '+' : '−'} ${money(Math.abs(d.carry))}`;
+    if (d.repay) s += ` − ${money(d.repay)} paying back`;
+    if (d.borrowed) s += ` + ${money(d.borrowed)} spread`;
+    if (d.in) s += ` + ${money(d.in)} in`;
+    return s === money(d.limit) ? money(d.available) : `${s} = ${money(d.available)}`;
+  }
+  // Days until what's owed today is paid back: the rest of this month, then next month's days when they carry
+  // on paying it back. 0 when it can't be told (the rest goes into a worked-out month's money).
+  function paybackDays() {
+    const d = view.daily;
+    if (!(d.owe > 0)) return 0;
+    let n = 0;
+    for (const mk of [d.month, B.shiftMonth(d.month, 1)]) {
+      for (const h of B.dayRun(view.cfg, view.entries, mk).days) {
+        if (h.date <= view.day) continue;
+        if (!(h.repay > 0)) return 0;
+        n++;
+        if (!(h.owe > 0)) return n;
+      }
+    }
+    return 0;
   }
 
   // Warnings at the top. ✕ hides one until tomorrow; tapping it opens the matching sheet.
@@ -302,14 +364,30 @@
     if (a.id === 'over-today') return `Over today’s limit by ${money(a.amount)}`;
     return a.amount > 0 ? `This month’s money is used up: ${money(a.amount)} over` : 'This month’s money is used up';
   }
+  let askShown = null; // the day and alerts the last-day question was last brought into view with
   function paintAlerts(list, day) {
-    const hidden = device.dismissed || {};
-    $('#alerts').innerHTML = list.filter(a => a.id === 'piggy-ask' || hidden[a.id] !== day).map(a => a.id === 'piggy-ask'
-      // The month's last day: the one question that needs an answer, so it has its buttons right here.
-      ? `<div class="alert piggy-ask"><span class="alert-msg"><b>${monthName(a.month)}’s piggy bank: ${money(a.amount)} tonight.</b> Use it in ${monthName(a.next)}?</span>
-          <span class="alert-btns"><button type="button" class="btn small" data-piggy="use">Use it in ${monthName(a.next)}</button><button type="button" class="btn small ghost" data-piggy="keep">Add to ${monthName(a.next)}’s</button></span></div>`
-      : `<div class="alert ${a.level}"><button type="button" class="alert-msg" data-sheet="${a.sheet}">${esc(alertText(a))}</button><button type="button" class="alert-x" data-dismiss="${a.id}" aria-label="Hide until tomorrow">✕</button></div>`
+    const hidden = device.dismissed || {}, shown = list.filter(a => a.id !== 'piggy-ask' && hidden[a.id] !== day);
+    $('#alerts').innerHTML = shown.map(a =>
+      `<div class="alert ${a.level}"><button type="button" class="alert-msg" data-sheet="${a.sheet}">${esc(alertText(a))}</button><button type="button" class="alert-x" data-dismiss="${a.id}" aria-label="Hide until tomorrow">✕</button></div>`
     ).join('');
+    // The month's last day: the one question that needs an answer. It sits under today's card (so today's
+    // number stays at the top), with its buttons right there.
+    const ask = list.find(a => a.id === 'piggy-ask');
+    $('#asks').innerHTML = ask
+      ? `<div class="alert piggy-ask"><span class="alert-msg"><b>${monthName(ask.month)}’s piggy bank: ${money(ask.amount)} tonight.</b> Use it in ${monthName(ask.next)}?</span>
+          <span class="alert-btns"><button type="button" class="btn small" data-piggy="use">Use it in ${monthName(ask.next)}</button><button type="button" class="btn small ghost" data-piggy="keep">Add to ${monthName(ask.next)}’s</button></span></div>`
+      : '';
+    // With alerts above it, its buttons can end up below the fold on a smaller phone: brought into view (after
+    // the alerts have dropped in) when it first shows and whenever the alerts above it change, never otherwise,
+    // so it doesn't fight scrolling back up to read them.
+    const key = ask ? day + '|' + shown.map(a => a.id).join(',') : null;
+    if (key && askShown !== key) {
+      askShown = key;
+      setTimeout(() => {
+        const info = $('.info'), q = $('#asks'), box = info.getBoundingClientRect(), r = q.getBoundingClientRect();
+        if (q.firstChild && r.bottom > box.bottom) info.scrollTop += Math.min(r.bottom - box.bottom + 8, r.top - box.top);
+      }, 420);
+    }
   }
 
   // Rolls a number from what is on screen to its new value.
@@ -322,13 +400,13 @@
     const step = now => {
       const p = Math.max(0, Math.min(1, (now - start) / dur));
       el._shown = from + (to - from) * (1 - Math.pow(1 - p, 3));
-      el.textContent = fmt(el._shown);
+      el.textContent = fmt(Number.isInteger(Math.round(to * 100) / 100) ? Math.round(el._shown) : el._shown);
       if (p < 1) el._raf = requestAnimationFrame(step);
     };
     el._raf = requestAnimationFrame(step);
   }
 
-  function restartAnim(el, cls) { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
+  function restartAnim(el, cls) { el.classList.remove(cls); void el.getBoundingClientRect(); el.classList.add(cls); }
 
   // ---------- haptics ----------
   const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -360,8 +438,20 @@
     const [whole, paise] = amount.split('.');
     el.textContent = paise == null ? money(typedAmount()) : '₹' + inr.format(Number(whole) || 0) + '.' + paise;
     el.classList.toggle('empty', !amount);
+    el.classList.toggle('long', el.textContent.length > 8);
     $('#pad').classList.toggle('ready', !!amount);
+    fitAmount();
     if (bump && amount) restartAnim(el, 'bump');
+  }
+  // A long amount beside a long name: smaller digits, never cut off. (Widths here are whole pixels, so text a
+  // fraction of a pixel too wide still counts as fitting; the box clips that fraction instead of drawing "…".)
+  function fitAmount() {
+    const el = $('#amount');
+    el.style.fontSize = '';
+    for (let fs = parseFloat(getComputedStyle(el).fontSize); el.scrollWidth > el.clientWidth && fs > 18;) {
+      fs -= 2;
+      el.style.fontSize = fs + 'px';
+    }
   }
 
   // Card / UPI: one tap saves the amount; there is no separate "done" step.
@@ -418,8 +508,10 @@
     const el = $('#strip');
     if (!strip) { hideStrip(); return; }
     const e = data.entries[strip.id];
-    const adv = !!e && e.type === 'advance', pig = !!e && e.type === 'piggy';
-    const saved = esc(strip.msg) + (adv ? ' · from ' + payMonth(e) : pig ? ' · from the piggy bank' : strip.over ? ' · over limit' : '') + (e && e.note ? ' · ' + esc(e.note) : '');
+    const adv = !!e && e.type === 'advance', pig = !!e && e.type === 'piggy', spr = !!e && e.type === 'spread';
+    const d = view.daily, backDays = paybackDays();
+    const spreadMsg = backDays ? ` · paid back over ${backDays} day${backDays === 1 ? '' : 's'}` : d.owe > 0 ? ' · paid back from tomorrow' : ' · spread';
+    const saved = esc(strip.msg) + (adv ? ' · from ' + payMonth(e) : pig ? ' · from the piggy bank' : spr ? spreadMsg : strip.over ? ' · over limit' : '') + (e && e.note ? ' · ' + esc(e.note) : '');
     let body;
     if (strip.mode === 'subs') {
       body = `<div class="chips"><button type="button" class="nchip back" data-strip="back">‹ Back</button>` +
@@ -433,7 +525,10 @@
       const p = view.piggy;
       const pigChip = e && p.open && (pig || p.toSpend >= e.amount)
         ? `<button type="button" class="nchip next${pig ? ' hi' : ''}" data-strip="piggy" aria-pressed="${pig}">${pig ? '✓ ' : ''}From piggy bank</button>` : '';
-      body = '<div class="chips">' + pigChip + nextChip + quickNotes().map((n, i) => `<button type="button" class="nchip${n.subs.length ? ' more' : ''}" data-note="${i}">${esc(n.name)}</button>`).join('') +
+      // A spend that takes today over: pay the overspend back slowly instead of all of it tomorrow.
+      const spreadChip = e && (spr || (e.type === 'spend' && e.date === view.day && d.left < 0))
+        ? `<button type="button" class="nchip next${spr ? ' hi' : ''}" data-strip="spread" aria-pressed="${spr}">${spr ? '✓ ' : ''}Spread it</button>` : '';
+      body = '<div class="chips">' + pigChip + spreadChip + nextChip + quickNotes().map((n, i) => `<button type="button" class="nchip${n.subs.length ? ' more' : ''}" data-note="${i}">${esc(n.name)}</button>`).join('') +
         '<button type="button" class="nchip type" data-strip="type">✎ Type</button></div>';
     }
     el.innerHTML = `<div class="strip-head"><span class="saved"><span class="ok">✓</span>${saved}</span><button type="button" data-strip="undo">Undo</button><button type="button" class="strip-x" data-strip="close" aria-label="Close">✕</button></div>` + body;
@@ -518,16 +613,17 @@
   function entryRow(e) {
     const name = view.cfg['name' + e.who] || '';
     if (e.type === 'in') {
-      return `<li><i class="pill in">In</i><span class="meta">${fmtDate(e.date)}, ${timeOf(e.ts)} · ${esc(name)}${e.note ? `<span class="note-text">${esc(e.note)}</span>` : ''}</span><b class="pos">+${money(e.amount)}</b><button class="del" type="button" data-act="del" data-id="${esc(e.id)}" aria-label="Delete">✕</button></li>`;
+      return `<li><i class="pill in">In</i><span class="meta">${fmtDate(e.date)}, ${timeOf(e.ts)} · ${esc(name)}${e.note ? `<span class="note-text">${esc(e.note)}</span>` : ''}</span><b class="pos">+\u2060${money(e.amount)}</b><button class="del" type="button" data-act="del" data-id="${esc(e.id)}" aria-label="Delete">✕</button></li>`;
     }
     const pill = e.type === 'pay' ? '<i class="pill pay">Paid</i>' : `<i class="pill ${METHOD[e.method] ? e.method : 'card'}">${METHOD[e.method] || 'Card'}</i>`;
     const when = (e.type === 'pay' ? fmtDate(e.date) + ', ' : '') + timeOf(e.ts);
-    const spend = e.type === 'spend' || e.type === 'advance' || e.type === 'piggy', adv = e.type === 'advance' || e.type === 'piggy';
+    const spend = e.type === 'spend' || e.type === 'spread' || e.type === 'advance' || e.type === 'piggy', adv = e.type === 'advance' || e.type === 'piggy';
     const note = spend
       ? (e.note ? `<span class="note-text">${esc(e.note)}</span>` : '<span class="note-add">+ note</span>')
       : '';
     // A spend paid from next month's money is listed on its day but not added to the day's total.
-    const tag = adv ? `<span class="next-tag">${e.type === 'piggy' ? 'From the piggy bank' : `From ${payMonth(e)}’s money`} · not in today’s total</span>` : '';
+    const tag = adv ? `<span class="next-tag">${e.type === 'piggy' ? 'From the piggy bank' : `From ${payMonth(e)}’s money`} · not in today’s total</span>`
+      : e.type === 'spread' ? '<span class="next-tag">Spread · paid back over the next days</span>' : '';
     const main = `${pill}<span class="meta">${when} · ${esc(name)}${tag}${note}</span>`;
     const left = spend
       ? `<button class="note-btn" type="button" data-act="noteEdit" data-id="${esc(e.id)}">${main}</button>`
@@ -536,13 +632,15 @@
   }
 
   function dayBlock(h, list, isToday) {
-    const tag = `<span class="tag ${h.left < 0 ? 'neg' : 'pos'}">${h.left < 0 ? money(h.left) : '+' + money(h.left)}</span>`;
+    const tag = h.borrowed > 0 ? `<span class="tag neg">${money(-h.borrowed)} spread</span>`
+      : `<span class="tag ${h.left < 0 ? 'neg' : 'pos'}">${h.left < 0 ? money(h.left) : '+' + money(h.left)}</span>`;
     const items = list.length ? list.map(entryRow).join('') : '<li class="empty-note">No spends</li>';
     return `<details${isToday ? ' open' : ''}><summary><span class="d">${isToday ? 'Today' : fmtDate(h.date, true)}</span><span class="num">${money(h.spent)} of ${money(h.available)}</span>${tag}</summary><ul class="list">${items}</ul></details>`;
   }
 
   const live = type => view.entries.filter(e => e.type === type);
 
+  let freshArmed = 0; // until when a first tap on "Start fresh" waits for the second (kept across screen rebuilds)
   let noteTarget = null, noteReturn = null; // entry being given a note, and the sheet to go back to
 
   // The card bill that existed when the app was started (paid from the next month's money).
@@ -634,7 +732,13 @@
   // What a key holds now, so typing the same amount back isn't counted as a change.
   function realValue(key) {
     const cfg = view.cfg, m = /^(\w+):(\d{4}-\d{2})$/.exec(key);
-    if (m) return m[1] === 'dailyLimit' ? B.dailyLimitFor(cfg, m[2]) : inheritedFor(cfg, m[1], m[2]);
+    if (m && m[1] === 'dailyLimit') {
+      // What that month gets in the draft without this edit: an earlier month's draft limit carries into it.
+      const s = calcSettings();
+      if (key in data.settings) s[key] = data.settings[key]; else delete s[key];
+      return B.dailyLimitFor(B.configFrom(s), m[2]);
+    }
+    if (m) return inheritedFor(cfg, m[1], m[2]);
     return { dailyCap: cfg.dailyCap, startBank: cfg.start.bank, startFixedDue: cfg.start.fixedDue }[key];
   }
   function setOver(key, v) {
@@ -678,6 +782,8 @@
     card: p => money(-p.card),
     borrowed: p => money(-p.borrowed),
     money: p => money(p.money),
+    carry: p => money((p.carry || 0) + (p.owed || 0)),
+    owed: p => money(-(p.owed || 0)),
     perDayLabel: p => `÷ ${p.days} days`,
     perDay: p => money(p.auto) + ' a day',
     result: p => {
@@ -693,9 +799,9 @@
       return `Works itself out: ${money(p.limit)} a day. Whatever isn’t spent carries into ${N}.`;
     },
     thenLabel: (p, q) => `${monthName(q.next.month)} then`,
-    then: (p, q) => `${money(q.next.limit)}/day` + (q.next.borrow > 0 ? ` · ${money(q.next.borrow)} from ${monthName(B.shiftMonth(q.next.month, 1)).slice(0, 3)}` : q.next.saved > 0 ? ` · +${money(q.next.saved)} saved` : ''),
+    then: (p, q) => `${money(q.next.limit)}/day` + (q.next.borrow > 0 ? ` · ${money(q.next.borrow)} from ${monthName(B.shiftMonth(q.next.month, 1)).slice(0, 3)}` : q.next.saved > 0 ? ` · +\u2060${money(q.next.saved)} saved` : ''),
   };
-  const CSHOW = { borrowed: p => p.borrowed > 0, savedBefore: p => p.savedBefore > 0 };
+  const CSHOW = { borrowed: p => p.borrowed > 0, savedBefore: p => p.savedBefore > 0, carry: p => Math.abs((p.carry || 0) + (p.owed || 0)) >= 0.01, owed: p => p.owed > 0 };
   function updateCalc() {
     if (sheetName !== 'calc' || !calcState) return;
     const cv = calcView(), q = cv.plan, p = q[calcState.which];
@@ -723,7 +829,7 @@
       if (!e) return head('Note') + '<p class="note">That spend is gone.</p>';
       const picks = quickNotes().flatMap(n => (n.subs.length ? n.subs.map(x => n.name + ' · ' + x) : [n.name]));
       return head('Note') + `
-        <p class="note">${money(e.amount)} · ${METHOD[e.method] || 'Card'} · ${fmtDate(e.date, true)}, ${timeOf(e.ts)}${e.type === 'advance' ? ` · from ${payMonth(e)}’s money` : e.type === 'piggy' ? ' · from the piggy bank' : ''}</p>
+        <p class="note">${money(e.amount)} · ${METHOD[e.method] || 'Card'} · ${fmtDate(e.date, true)}, ${timeOf(e.ts)}${e.type === 'advance' ? ` · from ${payMonth(e)}’s money` : e.type === 'piggy' ? ' · from the piggy bank' : e.type === 'spread' ? ' · spread' : ''}</p>
         <div class="group"><div class="note-pick">${picks.map(p => `<button type="button" class="nchip${p === e.note ? ' hi' : ''}" data-act="notePick" data-note="${esc(p)}">${esc(p)}</button>`).join('')}</div></div>
         <div class="group"><div class="strip-type"><input id="noteInput" type="text" value="${esc(e.note || '')}" placeholder="Or type a note" maxlength="60" autocomplete="off" enterkeyhint="done"><button type="button" class="nchip hi" data-act="noteSave">Save</button></div></div>
         ${e.note ? '<button class="btn ghost wide" type="button" data-act="noteClear">Remove the note</button>' : ''}`;
@@ -732,14 +838,15 @@
     today() {
       const d = view.daily, mk = d.month;
       const byDay = {};
-      for (const e of live('spend').concat(live('advance'), live('piggy'), live('in'))) if (B.monthOf(e.date) === mk) (byDay[e.date] = byDay[e.date] || []).push(e);
+      for (const e of live('spend').concat(live('spread'), live('advance'), live('piggy'), live('in'))) if (B.monthOf(e.date) === mk) (byDay[e.date] = byDay[e.date] || []).push(e);
       const days = d.history.map(h => dayBlock(h, (byDay[h.date] || []).sort((a, b) => b.ts - a.ts), h.date === view.day)).join('');
       return head('Daily limit') + `
         <div class="group">
           <div class="row"><span>Left today</span><b class="big">${calc('todayLeft')}</b></div>
           <div class="row"><span>${monthName(mk)}’s daily limit</span>${calc('monthLimit', 'num')}</div>
-          <div class="row"><span>Today</span>${calc('todayAvail', 'num')}</div>
-          <div class="row"><span>Tomorrow (if nothing more today)</span>${calc('tomorrow', 'num')}</div>
+          <div class="row"><span>Today</span>${calc('todayAvail', 'num wrap')}</div>
+          <div class="row"><span>Tomorrow (if nothing more today)</span>${calc('tomorrow', 'num wrap')}</div>
+          ${d.owe > 0 ? `<div class="row"><span>Still to pay back<small class="sub-note">${d.tomorrow.repay > 0 ? `${money(d.tomorrow.repay)} tomorrow` : `the rest goes into ${monthName(d.nextMonth.month)}’s money`}</small></span>${calc('oweLeft', 'num')}</div>` : ''}
         </div>
         <h3>${monthName(d.nextMonth.month)}, as it stands</h3>
         <div class="group">
@@ -754,8 +861,8 @@
           <div class="row total"><span>Money for ${monthName(d.nextMonth.month)}</span><b class="num">${calc('npPool')}</b></div>
         </div>
         <div class="group">
-          <div class="row"><span>If nothing more is spent in ${monthName(mk)}</span>${calc('nextStop', 'num')}</div>
-          <div class="row"><span>If every day’s limit gets used</span>${calc('nextFull', 'num')}</div>
+          <div class="row"><span>If nothing more is spent in ${monthName(mk)}</span>${calc('nextStop', 'num wrap')}</div>
+          <div class="row"><span>If every day’s limit gets used</span>${calc('nextFull', 'num wrap')}</div>
         </div>
         <h3>Daily limits</h3>
         <div class="group">
@@ -779,6 +886,8 @@
         : p.card < 0 ? `<div class="row"><span>+ Card credit (paid ahead)</span><b class="num pos" data-cv="card"></b></div>` : '';
       const total = `<div class="row" data-cshow="borrowed"><span>− Borrowed by ${prev}</span><b class="num neg" data-cv="borrowed"></b></div>
           <div class="row total"><span>${M}’s money</span><b class="num" data-cv="money"></b></div>
+          <div class="row" data-cshow="carry"><span>Of it, carried into the 1st<small class="sub-note">${prev}’s last day</small></span><b class="num" data-cv="carry"></b></div>
+          <div class="row" data-cshow="owed"><span>Still being paid back<small class="sub-note">a spread, from the 1st</small></span><b class="num neg" data-cv="owed"></b></div>
           <div class="row"><span data-cv="perDayLabel"></span><b class="num" data-cv="perDay"></b></div>`;
       const grow = isCur ? 0 : p.emergency - q.cur.emergency;
       // The emergency fund was replaced by the piggy bank; it only shows if a month still has one.
@@ -821,7 +930,7 @@
         <div class="group">
           ${f('Daily limit', 'dailyLimit:' + mk, p.set || '', { placeholder: inr.format(autoLimit(p, cfg)), hint: 'leave empty to work it out' })}
           <p class="calc-out" data-cv="result"></p>
-          ${isCur ? `<div class="row total"><span><span data-cv="thenLabel"></span><small class="sub-note">if ${M} sticks to it</small></span><b class="num" data-cv="then"></b></div>` : ''}
+          ${isCur ? `<div class="row total"><span><span data-cv="thenLabel"></span><small class="sub-note">if ${M} sticks to it</small></span><b class="num wrap" data-cv="then"></b></div>` : ''}
         </div>
         <h3>Every month</h3>
         <div class="group">
@@ -896,6 +1005,7 @@
           ${moneyField('Card limit', 'cardLimit', cfg.cardLimit)}
           ${dayField('Keep usage under', 'safePct', cfg.safePct, '% of the limit')}
           <div class="row"><span>Used</span>${calc('utilUsed', 'num')}</div>
+          <span class="bar" data-bar="util"><i></i></span>
           <div class="row total"><span>Room before ${cfg.safePct}%</span><b class="num">${calc('utilRoom')}</b></div>
         </div>
         <h3>Billing cycle</h3>
@@ -914,7 +1024,8 @@
       const p = view.piggy, M = monthName(p.month), N = monthName(p.next), P = monthName(B.shiftMonth(p.month, -1));
       const choice = p.choice === 'use' ? `Using it in ${N}` : p.choice === 'keep' ? `Adding it to ${N}’s` : '';
       // Months gone by: what each piggy bank came to, and what was chosen for it.
-      const past = Object.keys(view.cfg.piggyUse).filter(m => m < p.month).sort().reverse().map(m => {
+      const first = view.cfg.start.date ? B.monthOf(view.cfg.start.date) : '';
+      const past = Object.keys(view.cfg.piggyUse).filter(m => m < p.month && m >= first).sort().reverse().map(m => {
         const end = B.piggy(view.cfg, view.entries, B.addDays(B.shiftMonth(m, 1) + '-01', -1)).endOfMonth;
         return `<div class="row"><span>${monthName(m)}<small class="sub-note">${view.cfg.piggyUse[m] === 'use' ? `used in ${monthName(B.shiftMonth(m, 1))}` : `added to ${monthName(B.shiftMonth(m, 1))}’s`}</small></span><b class="num">${money(end)}</b></div>`;
       }).join('');
@@ -927,7 +1038,8 @@
           <div class="row"><span>${p.open ? `${M}’s piggy bank` : 'In the piggy bank'}</span><b class="big">${money(p.open ? p.growing : p.total)}</b></div>
           ${!p.open && p.before ? `<div class="row"><span>From before ${M}</span><b class="num">${money(p.before)}</b></div>` : ''}
           <div class="row"><span>Grows by</span><b class="num">${money(p.perDay)} a day</b></div>
-          <div class="row total"><span>By the end of ${M}</span><b class="num">${money(p.endOfMonth)}</b></div>
+          <div class="row total"><span>By the end of ${M}</span><b class="num">${money(p.open ? p.saved : p.endOfMonth)}</b></div>
+          ${p.open && p.toSpend > 0 ? `<div class="row small"><span>With ${P}’s left over going back in</span><span>${money(p.endOfMonth)}</span></div>` : ''}
         </div>
         ${p.lastDay && p.endOfMonth > 0 ? `<h3>${choice || `Use it in ${N}?`}</h3>
         <div class="pay-row"><button class="btn small grow${p.choice === 'use' ? '' : ' ghost'}" type="button" data-act="piggyChoose" data-v="use">Use it in ${N}</button><button class="btn small grow${p.choice === 'keep' ? '' : ' ghost'}" type="button" data-act="piggyChoose" data-v="keep">Add to ${N}’s</button></div>` : ''}
@@ -967,22 +1079,35 @@
           ${freshField('Daily limit', 'fLimit', B.dailyLimitFor(cfg, view.daily.month) || '')}
           ${st.date ? `<div class="row small"><span>Last fresh start</span><span>${fmtDate(st.date)}${st.at ? ', ' + timeOf(st.at) : ''}</span></div>` : ''}
         </div>
-        <button class="btn wide" type="button" data-act="startFresh">Start fresh from now</button>
+        ${Date.now() < freshArmed ? '<button class="btn wide confirm" type="button" data-act="startFresh">Tap again to start fresh</button>' : '<button class="btn wide" type="button" data-act="startFresh">Start fresh from now</button>'}
         <button class="btn ghost wide" type="button" data-act="backup">Download backup</button>`;
     },
   };
 
+  // A set month's start: its limit, what lands on its 1st (left over or overspent), and what its first days
+  // still pay back for a spread. `carry` has the payback in it (it comes off the 1st too), so it's shown apart.
+  const firstDays = (limit, carry, owed) => {
+    const lands = Math.round(((carry || 0) + (owed || 0)) * 100) / 100;
+    return `${money(limit)} a day` + (lands ? ` · ${lands > 0 ? '+\u2060' : ''}${money(lands)} on the 1st` : '') + (owed > 0 ? ` · ${money(owed)} paid back from the 1st` : '');
+  };
   // Numbers inside an open sheet, refreshed in place so typing in a field is never interrupted.
   const CALC = {
     todayLeft: v => money(v.daily.left),
-    nextStop: v => `${money(v.daily.nextMonth.pool)} ÷ ${v.daily.nextMonth.daysLeft} = ${money(v.daily.nextMonth.limit)}`,
-    nextFull: v => `${money(v.daily.nextMonth.fullUse.pool)} ÷ ${v.daily.nextMonth.daysLeft} = ${money(v.daily.nextMonth.fullUse.limit)}`,
+    nextStop: v => {
+      const n = v.daily.nextMonth;
+      return n.set ? firstDays(n.limit, n.carry, n.owed) : `${money(n.pool)} ÷ ${n.daysLeft} = ${money(n.limit)}`;
+    },
+    nextFull: v => {
+      const n = v.daily.nextMonth, f = n.fullUse;
+      return f.set ? firstDays(f.limit, f.carry, f.owed) : `${money(f.pool)} ÷ ${n.daysLeft} = ${money(f.limit)}`;
+    },
     nextPer1000: v => money(1000 / v.daily.nextMonth.daysLeft),
-    todayAvail: v => (v.daily.carry ? withCarry(v.daily.limit, v.daily.carry) + ' = ' : '') + money(v.daily.available),
+    todayAvail: v => dayEquation(v.daily),
     tomorrow: v => {
       const t = v.daily.tomorrow;
-      return (t.fresh ? 'new month: ' : '') + (t.carry ? withCarry(t.limit, t.carry) + ' = ' : '') + money(t.available);
+      return (t.fresh ? 'new month: ' : '') + dayEquation(t);
     },
+    oweLeft: v => money(v.daily.owe),
     monthLimit: v => `${money(v.daily.limit)} a day`,
     salTotal: v => money(v.salary.total),
     salOpening: v => money(v.salary.opening + (v.salary.inStart ? v.salary.fixed : 0)),
@@ -1030,6 +1155,13 @@
   };
   function updateCalcs() {
     for (const el of $$('#sheetBody [data-calc]')) el.textContent = CALC[el.dataset.calc](view);
+    // The card's usage bar: full at the safe line (e.g. 30% of the limit), amber from 80% of it, red past it.
+    for (const el of $$('#sheetBody [data-bar="util"]')) {
+      const u = view.card.util, f = u.safe ? u.used / u.safe : 0;
+      el.hidden = !u.limit;
+      el.firstChild.style.width = Math.max(0, Math.min(1, f)) * 100 + '%';
+      el.firstChild.className = f > 1 ? 'bad' : f >= 0.8 ? 'warn' : '';
+    }
     updateCalc();
   }
 
@@ -1095,11 +1227,12 @@
     const sameDay = sheetStamp.split('|')[0] === view.day;
     const open = Array.from($$('#sheetBody details'), el => el.open);
     // Half-typed amounts survive a refresh (a sync arriving while you type).
-    const typed = ['payAmount', 'bankAmount', 'bankNote', 'fBank', 'fFixed', 'fCard', 'fUpi', 'fBill', 'fLimit'].map(id => [id, ($('#' + id) || {}).value]);
+    const typed = ['payAmount', 'bankAmount', 'bankNote', 'fBank', 'fFixed', 'fCard', 'fUpi', 'fBill', 'fLimit']
+      .map(id => $('#' + id)).filter(el => el && el.value !== el.defaultValue).map(el => [el.id, el.value]);
     $('#sheetBody').innerHTML = SHEETS[sheetName]() + footer();
     sheetStamp = stampNow();
     if (sameDay) $$('#sheetBody details').forEach((el, i) => { if (open[i] != null) el.open = open[i]; });
-    for (const [id, v] of typed) if (v && $('#' + id)) $('#' + id).value = v;
+    for (const [id, v] of typed) if ($('#' + id)) $('#' + id).value = v;
     updateCalcs();
     sheet.scrollTop = top;
   }
@@ -1228,19 +1361,23 @@
       const val = id => B.parseMoney(($('#' + id) || {}).value);
       const bank = val('fBank'), limit = val('fLimit');
       if (bank == null) { restartAnim($('#fBank'), 'shake'); $('#fBank').focus(); return; }
-      if (!btn.classList.contains('confirm')) {
+      if (Date.now() > freshArmed) {
+        freshArmed = Date.now() + 4000;
         btn.classList.add('confirm');
         btn.textContent = 'Tap again to start fresh';
-        setTimeout(() => { if (btn.isConnected) { btn.classList.remove('confirm'); btn.textContent = 'Start fresh from now'; } }, 4000);
+        setTimeout(() => { const b = $('[data-act="startFresh"]'); if (b && Date.now() > freshArmed) { b.classList.remove('confirm'); b.textContent = 'Start fresh from now'; } }, 4100);
         return;
       }
-      const day = B.today(), mk = B.monthOf(day);
-      setSettings({
+      freshArmed = 0;
+      const day = B.today(), mk = B.monthOf(day), box = $('#fLimit');
+      const pairs = {
         startDate: day, startAt: Date.now(), startBank: bank, startMonthSpent: 0, startBillLater: false,
         startFixedDue: val('fFixed') || 0, startCycleCard: val('fCard') || 0, startCycleUpi: val('fUpi') || 0, startBill: val('fBill') || 0,
-        ['dailyLimit:' + mk]: limit > 0 ? limit : 0,
         ['emergency:' + mk]: 0, emergencyGrowth: { from: mk, amount: 0 },
-      });
+      };
+      // The limit only when it was changed here, so an untouched box never overwrites a newer one from the other phone.
+      if (box && box.value !== box.defaultValue) pairs['dailyLimit:' + mk] = limit > 0 ? limit : 0;
+      setSettings(pairs);
       buzz(20);
       closeSheet();
       toast('Started fresh from now');
@@ -1330,8 +1467,36 @@
       // Always newer than the copy the sheet has, even if this phone's clock has gone back.
       for (const e of Object.values(data.entries)) if (e.note && !e.deleted) { e.t = Math.max(t, e.t + 1); data.dirty.entries[e.id] = true; }
     }
-    // Copies, so edits made while the request is out are still seen as unsent.
-    const sentE = Object.keys(data.dirty.entries).filter(id => data.entries[id]).map(id => Object.assign({}, data.entries[id]));
+    // Spends edited here (not new ones): fetch the sheet's copies first. Each changed field goes to whichever
+    // phone changed it; if both changed the same field, the later edit wins.
+    const edited = Object.keys(data.dirty.entries).filter(id => data.entries[id] && (data.dirty.entries[id] || {}).base);
+    let pulledOk = !edited.length, mergedAny = false;
+    if (edited.length) {
+      try {
+        const res = await fetch(device.syncUrl, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ key: device.syncKey, entries: [], settings: {} }) });
+        const pulled = await res.json();
+        if (pulled && pulled.ok) {
+          pulledOk = true;
+          const sheetCopy = new Map((pulled.entries || []).map(e => [e.id, e]));
+          for (const id of edited) {
+            const d = data.dirty.entries[id], mine = data.entries[id], theirs = sheetCopy.get(id);
+            if (!d || !d.base || !theirs || !(theirs.t > d.base.t)) continue; // nobody else changed it
+            const merged = Object.assign({}, theirs);
+            for (const f of d.fields) if (sameField(f, theirs[f], d.base[f]) || mine.t > theirs.t) merged[f] = mine[f];
+            merged.t = Math.max(Date.now(), theirs.t + 1, mine.t);
+            data.entries[id] = merged;
+            data.dirty.entries[id] = true;
+            mergedAny = true;
+          }
+        }
+      } catch (e) { /* offline: the usual sync below reports it */ }
+    }
+    // What the other phone changed is on screen at once (the push below may bring nothing new).
+    if (mergedAny) { rev++; saveData(); render(true); }
+    // Copies, so edits made while the request is out are still seen as unsent. If the sheet's copies couldn't
+    // be fetched, spends edited here wait for the next try: sent whole, they could undo the other phone's edit.
+    const held = pulledOk ? [] : edited.filter(id => (data.dirty.entries[id] || {}).base);
+    const sentE = Object.keys(data.dirty.entries).filter(id => data.entries[id] && !held.includes(id)).map(id => Object.assign({}, data.entries[id]));
     const sentS = {};
     for (const k of Object.keys(data.dirty.settings)) if (data.settings[k]) sentS[k] = Object.assign({}, data.settings[k]);
     try {
@@ -1357,12 +1522,13 @@
         device.notesOld = !kept;
         data.notesSynced = kept;
       }
-      const gotNews = B.merge(data, out);
+      // A spend held back keeps this phone's edit until it's merged next time (the sheet's copy would replace it).
+      const gotNews = B.merge(data, held.length ? Object.assign({}, out, { entries: (out.entries || []).filter(e => !held.includes(e.id)) }) : out);
       if (gotNews) rev++;
       saveData();
       device.lastSync = Date.now();
-      device.syncError = '';
-      if (gotNews) render(true);
+      device.syncError = held.length ? 'Couldn’t check the other phone’s changes; trying again' : '';
+      if (gotNews) { render(true); noteVersion(); }
     } catch (err) {
       device.syncError = err instanceof TypeError ? 'Couldn’t reach the sync link (offline?)' : err.message;
     } finally {
@@ -1419,10 +1585,14 @@
       setDeleted(id, true);
       toast('Undone');
     } else if (act === 'close') hideStrip();
-    else if (act === 'next' || act === 'piggy') {
+    else if (act === 'next' || act === 'piggy' || act === 'spread') {
       const e = data.entries[strip.id];
-      if (!e) return;
-      const to = act === 'next' ? 'advance' : 'piggy';
+      if (!e || e.deleted) return;
+      if (act === 'spread' && e.type !== 'spread' && !otherPhoneReady()) {
+        toast('Spread it works once the other phone has this update: open the app there once');
+        return;
+      }
+      const to = act === 'next' ? 'advance' : act === 'piggy' ? 'piggy' : 'spread';
       setType(e.id, e.type === to ? 'spend' : to);
       buzz(10);
       paintStrip();
@@ -1456,13 +1626,16 @@
   $('#calcBtn').addEventListener('click', () => openSheet('calc'));
   $('#askBtn').addEventListener('click', () => openSheet('ask'));
   $('#alerts').addEventListener('click', ev => {
-    const x = ev.target.closest('[data-dismiss]'), open = ev.target.closest('[data-sheet]'), pick = ev.target.closest('[data-piggy]');
-    if (pick) choosePiggy(pick.dataset.piggy);
-    else if (x) {
+    const x = ev.target.closest('[data-dismiss]'), open = ev.target.closest('[data-sheet]');
+    if (x) {
       device.dismissed = Object.assign({}, device.dismissed, { [x.dataset.dismiss]: view.day });
       saveDevice();
       render(false);
     } else if (open) openSheet(open.dataset.sheet);
+  });
+  $('#asks').addEventListener('click', ev => {
+    const pick = ev.target.closest('[data-piggy]');
+    if (pick) choosePiggy(pick.dataset.piggy);
   });
   $('#whoChip').addEventListener('click', () => {
     device.owner = device.owner === '1' ? '2' : '1';
@@ -1574,6 +1747,7 @@
   paintAmount();
   paintSync();
   syncNow();
+  noteVersion();
   setTimeout(dailyMoments, 600);
 
   // Updates install themselves: each time the app is opened or brought back, it checks for a new

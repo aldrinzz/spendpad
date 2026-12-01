@@ -1,4 +1,6 @@
 :root {
+  --dial: clamp(150px, 45vw, 190px); /* today's dial */
+  --dial-s: 68%; --dial-l: 36%; /* its colour's saturation and lightness (the hue follows what's left) */
   /* Lavender dusk. --bg is the solid base (sheets, toast text); the page itself shows --backdrop. */
   --bg: #F6F1FB;
   --backdrop: radial-gradient(60% 40% at 10% 0%, rgba(170, 140, 230, .32), transparent 70%),
@@ -22,6 +24,8 @@
   --num: ui-rounded, "SF Pro Rounded", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --key-h: clamp(46px, 7vh, 64px);
   --key-h: clamp(46px, 7dvh, 64px);
+  /* Full screen on iPhone, the screen's height includes the status bar and home bar: keys sized from what's left. */
+  --key-h: clamp(46px, calc((100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)) * .07), 64px);
   --kb: 0px; /* height of the on-screen keyboard, set from JS while typing a note */
   --glow1: rgba(150, 110, 240, .34);
   --glow2: rgba(255, 150, 175, .30);
@@ -61,6 +65,7 @@
     --pig-body: rgba(255, 255, 255, .14);
     --pig-fill: #FF8FB1;
     --pig-ink: rgba(20, 10, 30, .75);
+    --dial-s: 70%; --dial-l: 58%;
   }
 }
 
@@ -82,6 +87,13 @@ input { -webkit-user-select: text; user-select: text; }
 .num, .value, .today-num, .amount, .pad button, .act small { font-family: var(--num); font-variant-numeric: tabular-nums; }
 
 /* ---------- layout: info on top, keypad pinned to the thumb zone ---------- */
+/* On iPhone the status bar is drawn over the app with white text: in the light theme it gets a soft shade. */
+.app::before {
+  content: ""; position: fixed; z-index: 3; left: 0; right: 0; top: 0; height: env(safe-area-inset-top); pointer-events: none;
+  background: linear-gradient(rgba(44, 26, 80, .5), rgba(44, 26, 80, 0));
+}
+@media (prefers-color-scheme: dark) { .app::before { display: none; } }
+
 /* ---------- the slow colour glow behind everything ---------- */
 .glow { position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
 .glow i { position: absolute; width: 75vmax; height: 75vmax; border-radius: 50%; will-change: transform; }
@@ -122,7 +134,10 @@ input { -webkit-user-select: text; user-select: text; }
 .msg-lines .row small { display: block; font: 400 12px system-ui, -apple-system, sans-serif; color: var(--muted); }
 .msg .msg-note { margin-top: 6px; font-size: 12.5px; color: var(--muted); }
 .msg-opts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-.msg-opts .nchip { padding: 9px 13px; font-size: 14px; white-space: normal; text-align: left; }
+/* A long example wraps rather than running past its bubble. The row may use the bubble's right padding (as the
+   examples always have on wider phones, where they stay on one line). */
+.msg-opts { margin-right: -13px; }
+.msg-opts .nchip { padding: 9px 13px; font-size: 14px; white-space: normal; text-align: left; flex: 0 1 auto; }
 .ask-foot input {
   flex: 1; min-width: 0; min-height: 50px; padding: 10px 16px; border-radius: 16px; border: 1px solid var(--line);
   background: var(--field); color: var(--ink); font: 16px system-ui, -apple-system, sans-serif; outline: none;
@@ -150,31 +165,33 @@ input { -webkit-user-select: text; user-select: text; }
 .alert.piggy-ask { flex-direction: column; align-items: stretch; gap: 10px; padding: 12px 12px 12px 14px; background: color-mix(in srgb, var(--pig-fill) 18%, var(--surface)); color: var(--ink); }
 .alert.piggy-ask .alert-msg { padding: 0; font-weight: 500; font-size: 14px; }
 .alert-btns { display: flex; gap: 8px; }
-.alert-btns .btn { flex: 1; padding: 11px 8px; font-size: 14px; }
+.alert-btns .btn, .alert-btns .btn.small { flex: 1 1 0; min-width: 0; padding: 11px 8px; font-size: 14px; white-space: normal; line-height: 1.2; }
+.asks:empty { display: none; }
 @keyframes drop { from { transform: translateY(-6px); opacity: 0; } }
 
 /* ---------- today ---------- */
+/* Today and the three tiles side by side: the dial on the left, Bank / Card / Piggy bank on the right. */
+.hero { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; flex: none; }
 .today {
-  display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "head head" "num ring" "brk ring";
-  column-gap: 12px; align-items: center; width: 100%; flex: none;
-  background: var(--surface); border-radius: 22px; padding: 14px 16px 16px; box-shadow: var(--shadow);
+  --dial-h: 150; --dial-color: hsl(var(--dial-h) var(--dial-s) var(--dial-l));
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; flex: none;
+  background: var(--surface); border-radius: 22px; padding: 12px; box-shadow: var(--shadow);
 }
-.today-head { grid-area: head; }
-.today .today-num { grid-area: num; }
-.today .today-break { grid-area: brk; align-self: start; }
-.ring { grid-area: ring; position: relative; width: 80px; height: 80px; margin-top: 4px; }
-.ring svg { display: block; width: 100%; height: 100%; transform: rotate(-90deg); }
-.ring-track { fill: none; stroke: var(--line); stroke-width: 9; }
+.dial { position: relative; width: var(--dial); height: var(--dial); flex: none; }
+.dial svg { display: block; width: 100%; height: 100%; transform: rotate(-90deg); }
+.ring-track { fill: none; stroke: var(--line); stroke-width: 8; }
 .ring-arc {
-  fill: none; stroke: var(--good); stroke-width: 9; stroke-linecap: round; stroke-dasharray: 263.89; stroke-dashoffset: 0;
-  transition: stroke-dashoffset .8s cubic-bezier(.2, .8, .2, 1), stroke .3s;
+  fill: none; stroke: var(--dial-color); stroke-width: 8; stroke-linecap: round; stroke-dasharray: 276.46; stroke-dashoffset: 0;
+  transition: stroke-dashoffset .8s cubic-bezier(.2, .8, .2, 1), stroke .6s;
 }
 .ring-arc.empty { opacity: 0; }
-.today.warn .ring-arc { stroke: var(--warn); }
-.today.over .ring-arc { stroke: var(--bad); }
-.ring-txt { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.05; }
-.ring-txt b { font: 700 18px var(--num); }
-.ring-txt small { font-size: 10.5px; font-weight: 600; color: var(--muted); }
+.dial-in { position: absolute; inset: 13%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 2px; min-width: 0; }
+.dial-label { font-size: 12.5px; font-weight: 600; color: var(--muted); }
+.dial-spent { font-size: 12px; color: var(--muted); font-family: var(--num); }
+.dial-spent:empty { display: none; }
+.side { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.tile.mini { flex: 1 1 auto; justify-content: center; padding: 9px 12px; }
+.tile.mini .value { font-size: 19px; }
 
 /* ---------- press: cards tilt towards the finger and glow where it presses ---------- */
 .press { position: relative; transition: transform .45s cubic-bezier(.2, .8, .2, 1); }
@@ -187,42 +204,31 @@ input { -webkit-user-select: text; user-select: text; }
 .press.pressing::after { opacity: 1; transition-duration: .08s; }
 .today:active:not(.pressing), .tile:active:not(.pressing) { transform: scale(.985); }
 .today, .tile, .chip, .alert { -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
-.today-head { display: flex; justify-content: space-between; align-items: baseline; }
 .label { font-size: 12.5px; font-weight: 600; color: var(--muted); letter-spacing: .01em; }
-.spent { font-size: 12.5px; color: var(--muted); font-family: var(--num); }
-.today-num { display: block; white-space: nowrap; font-size: clamp(38px, 11.5vw, 54px); font-weight: 700; letter-spacing: -.02em; line-height: 1.1; color: var(--good); transition: color .3s; }
-.today.warn .today-num { color: var(--warn); }
-.today.over .today-num { color: var(--bad); }
-.today-break { display: block; font-size: 14px; color: var(--muted); margin-top: 1px; }
+.today-num.long { font-size: clamp(21px, 5.8vw, 25px); }
+.today-num.xlong { font-size: clamp(16px, 4.5vw, 19px); }
+.today-num { display: block; max-width: 100%; white-space: nowrap; font-size: clamp(28px, 7.8vw, 34px); font-weight: 700; letter-spacing: -.02em; line-height: 1.1; color: var(--dial-color); transition: color .6s; }
+.today-break { display: block; max-width: var(--dial); font-size: 13px; line-height: 1.35; color: var(--muted); text-align: center; }
 .today-break b { color: var(--ink); font-weight: 650; font-family: var(--num); }
 .today-break .pos { color: var(--good); }
 .today-break .neg { color: var(--bad); }
-.bar { display: block; height: 6px; margin-top: 12px; border-radius: 3px; background: var(--line); overflow: hidden; }
-.bar i { display: block; height: 100%; width: 0; border-radius: 3px; background: var(--good); transition: width .55s cubic-bezier(.2, .8, .2, 1), background .3s; }
-.today.warn .bar i { background: var(--warn); }
-.today.over .bar i { background: var(--bad); }
 .pop { animation: pop .35s cubic-bezier(.3, 1.6, .5, 1); }
 
 /* ---------- tiles ---------- */
-.tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; flex: none; }
 .tile {
   display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: none;
   background: var(--surface); border-radius: 18px; padding: 10px 14px 11px; box-shadow: var(--shadow);
   transition: transform .15s ease;
 }
-.tile.wide { flex-direction: row; align-items: center; justify-content: space-between; gap: 12px; }
-.tile-main { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-.tile-side { font-size: 12px; color: var(--muted); text-align: right; line-height: 1.45; }
-.tile-side b { color: var(--ink); font-weight: 600; font-family: var(--num); }
 .value { font-size: 21px; font-weight: 700; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sub { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tile.alert .value, .tile.alert .sub { color: var(--bad); }
-.bar.util { height: 4px; margin: 7px 0 3px; }
-#cardUtil { white-space: normal; line-height: 1.3; }
-.bar.util i.warn { background: var(--warn); }
-.bar.util i.bad { background: var(--bad); }
-.tile.piggy { min-height: 116px; overflow: hidden; }
-.pig { position: absolute; right: 10px; bottom: 8px; width: 56px; height: 44px; overflow: visible; transform-origin: 50% 92%; }
+.tile.overdue .value, .tile.overdue .sub { color: var(--bad); }
+.nw { white-space: nowrap; }
+#cardDue { white-space: normal; line-height: 1.3; }
+#piggySub { white-space: normal; line-height: 1.3; padding-right: 34px; }
+#piggyVal.long { font-size: 17px; }
+.tile.piggy { overflow: hidden; }
+.pig { position: absolute; right: 9px; bottom: 7px; width: 32px; height: 25px; overflow: visible; transform-origin: 50% 92%; }
 .pig-body { fill: var(--pig-body); }
 .pig-fill { fill: var(--pig-fill); transition: transform 1s cubic-bezier(.2, .8, .2, 1); }
 .pig-tail { fill: none; stroke: var(--pig-fill); stroke-width: 2.2; stroke-linecap: round; }
@@ -239,11 +245,12 @@ input { -webkit-user-select: text; user-select: text; }
 .entry { flex: none; padding-bottom: calc(env(safe-area-inset-bottom) + 12px); }
 .amount-row { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 60px; }
 .row-tools { display: flex; align-items: center; gap: 8px; flex: none; }
-.amount { font-size: 40px; font-weight: 700; letter-spacing: -.02em; transform-origin: left center; white-space: nowrap; }
+.amount { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: clip; font-size: 40px; font-weight: 700; letter-spacing: -.02em; transform-origin: left center; white-space: nowrap; }
+.amount.long { font-size: 32px; }
 .amount.empty { color: var(--muted); opacity: .45; }
 .amount.bump { animation: bump .16s ease-out; }
 .amount.shake { animation: shake .36s ease-in-out; }
-.chip { flex: none; font-size: 14px; font-weight: 600; padding: 11px 14px; border-radius: 999px; background: var(--surface); box-shadow: var(--shadow); color: var(--muted); }
+.chip { flex: none; max-width: 34vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; padding: 11px 14px; border-radius: 999px; background: var(--surface); box-shadow: var(--shadow); color: var(--muted); }
 .chip:active { background: var(--key-press); }
 
 .pad { display: grid; grid-template-columns: 3fr 1.12fr; gap: 8px; }
@@ -291,8 +298,8 @@ input { -webkit-user-select: text; user-select: text; }
 /* ---------- toast ---------- */
 .toast {
   position: fixed; z-index: 70; left: 50%; bottom: var(--toast-bottom, 40%);
-  display: flex; align-items: center; gap: 12px; max-width: calc(100vw - 32px);
-  padding: 8px 8px 8px 16px; border-radius: 999px;
+  display: flex; align-items: center; gap: 12px; width: max-content; max-width: calc(100vw - 32px);
+  padding: 8px 8px 8px 16px; border-radius: 22px;
   background: var(--ink); color: var(--bg); font-weight: 600; font-size: 14px;
   box-shadow: 0 10px 30px -10px rgba(0, 0, 0, .4);
   transform: translate(-50%, 16px); opacity: 0; pointer-events: none;
@@ -300,7 +307,7 @@ input { -webkit-user-select: text; user-select: text; }
 }
 .toast.show { transform: translate(-50%, 0); opacity: 1; pointer-events: auto; }
 .toast:not(:has(button)) { padding-right: 16px; }
-.toast span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.toast span { white-space: normal; line-height: 1.3; }
 .toast button { padding: 10px 16px; border-radius: 999px; background: color-mix(in srgb, var(--bg) 16%, transparent); font-weight: 700; }
 
 /* ---------- sheets ---------- */
@@ -322,11 +329,17 @@ input { -webkit-user-select: text; user-select: text; }
 .sheet h4 { font-size: 13px; font-weight: 600; color: var(--muted); margin: 2px 0 6px; }
 .x { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: var(--surface); color: var(--muted); font-size: 15px; text-align: center; }
 .group { background: var(--surface); border-radius: 16px; padding: 10px 14px; margin-bottom: 10px; box-shadow: var(--shadow); }
+/* The card's usage on the Card screen. */
+.bar { display: block; height: 6px; margin: 3px 0 7px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.bar i { display: block; height: 100%; width: 0; border-radius: 3px; background: var(--good); transition: width .55s cubic-bezier(.2, .8, .2, 1), background .3s; }
+.bar i.warn { background: var(--warn); }
+.bar i.bad { background: var(--bad); }
 .note { font-size: 13px; color: var(--muted); margin: 4px 4px 10px; }
 .row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 5px 0; }
 .row.total { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 9px; font-weight: 650; }
 .row.small { font-size: 12.5px; color: var(--muted); padding-top: 0; }
 .row .num { white-space: nowrap; }
+.row .num.wrap { white-space: normal; text-align: right; min-width: 0; }
 .big { font-size: 26px; font-weight: 700; font-family: var(--num); }
 .pos { color: var(--good); }
 .neg { color: var(--bad); }
@@ -426,10 +439,8 @@ input { -webkit-user-select: text; user-select: text; }
 }
 /* Short phones (e.g. iPhone SE): tighten the top so the keypad stays fully visible. */
 @media (max-height: 700px) {
-  .today { padding: 10px 14px 12px; }
-  .today-num { font-size: 38px; }
-  .ring { width: 70px; height: 70px; }
-  .tile.piggy { min-height: 104px; }
+  :root { --dial: clamp(128px, 36vw, 148px); }
+  .today { padding: 10px; }
   .amount-row { height: 52px; }
   .amount { font-size: 34px; }
   .value { font-size: 19px; }
@@ -444,7 +455,7 @@ input { -webkit-user-select: text; user-select: text; }
 }
 .strip.typing { position: fixed; left: 12px; right: 12px; bottom: calc(var(--kb) + 8px); }
 .strip-head { display: flex; align-items: center; gap: 8px; padding: 0 2px 8px 6px; }
-.strip-head .saved { flex: 1; min-width: 0; font-weight: 650; font-size: 14.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.strip-head .saved { flex: 1; min-width: 0; font-weight: 650; font-size: 14.5px; line-height: 1.3; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .strip-head .saved .ok { color: var(--good); margin-right: 4px; }
 .strip-head button { padding: 10px 16px; border-radius: 999px; font-weight: 700; font-size: 14px; background: var(--key-press); }
 .strip-head .strip-x { width: 40px; padding: 10px 0; text-align: center; background: none; color: var(--muted); }
