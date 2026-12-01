@@ -23,16 +23,6 @@
   <main class="app">
     <header class="top">
       <span id="dateLabel" class="date"></span>
-      <span class="top-btns">
-      <button id="askBtn" class="top-btn" type="button">
-        <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-8l-5 4v-4H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm3 6h.01M12 10h.01M16 10h.01"/></svg>
-        Ask
-      </button>
-      <button id="calcBtn" class="top-btn" type="button">
-        <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M7 3h10a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm1 4h8M8.5 12h.01M12 12h.01M15.5 12h.01M8.5 16h.01M12 16h.01M15.5 16h.01"/></svg>
-        Calculator
-      </button>
-      </span>
     </header>
 
     <section class="info">
@@ -85,6 +75,12 @@
       </div>
       <!-- The month's last day: use its piggy bank next month? -->
       <div id="asks" class="asks"></div>
+      <!-- Ask anything, and today's spends (tap one to delete it or add a note). -->
+      <button id="askBar" class="ask-bar press" type="button">
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-8l-5 4v-4H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm3 6h.01M12 10h.01M16 10h.01"/></svg>
+        <span>Ask anything…</span>
+      </button>
+      <section id="todayList" class="today-list" aria-label="Today's spends"></section>
     </section>
 
     <section class="entry">
@@ -128,7 +124,7 @@
 
   <!-- Elements an older app.js looks for, so a half-updated phone shows something instead of nothing.
        Kept out of sight with a style (an older app.js un-hides #utilBar's parent and #cardUtil). -->
-  <div hidden aria-hidden="true" style="display:none"><i id="todayBar"></i><i id="nextLabel"></i><i id="nextLimit"></i><i id="emerg"></i><i id="emergSub"></i><i id="salaryTotal"></i><span><i id="utilBar"></i></span><i id="cardUtil"></i><i id="ringPct"></i><i id="ringSub"></i></div>
+  <div hidden aria-hidden="true" style="display:none"><i id="todayBar"></i><i id="nextLabel"></i><i id="nextLimit"></i><i id="emerg"></i><i id="emergSub"></i><i id="salaryTotal"></i><span><i id="utilBar"></i></span><i id="cardUtil"></i><i id="ringPct"></i><i id="ringSub"></i><button id="askBtn" type="button"></button><button id="calcBtn" type="button"></button></div>
 
   <div id="toast" class="toast" role="status"></div>
 

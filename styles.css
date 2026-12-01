@@ -113,9 +113,6 @@ input { -webkit-user-select: text; user-select: text; }
 }
 .top { display: flex; align-items: center; justify-content: space-between; height: 40px; flex: none; }
 .date { font-weight: 600; font-size: 15px; }
-.top-btn { display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 14px; border-radius: 999px; font-size: 13.5px; font-weight: 600; color: var(--muted); background: var(--surface); box-shadow: var(--shadow); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
-.top-btn:active { background: var(--key-press); }
-.top-btns { display: flex; gap: 8px; }
 
 /* ---------- ask ---------- */
 .ask-log { display: flex; flex-direction: column; gap: 10px; }
@@ -167,6 +164,33 @@ input { -webkit-user-select: text; user-select: text; }
 .alert-btns { display: flex; gap: 8px; }
 .alert-btns .btn, .alert-btns .btn.small { flex: 1 1 0; min-width: 0; padding: 11px 8px; font-size: 14px; white-space: normal; line-height: 1.2; }
 .asks:empty { display: none; }
+
+/* ---------- Ask, and today's spends: the room under the dial ---------- */
+.ask-bar {
+  display: flex; align-items: center; gap: 9px; flex: none; width: 100%; min-height: 44px; padding: 0 16px;
+  border-radius: 999px; background: var(--surface); box-shadow: var(--shadow); color: var(--muted);
+  font-size: 15px; font-weight: 500; -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+}
+.ask-bar svg { flex: none; color: var(--hi); }
+.ask-bar:active { background: var(--key-press); }
+/* Fills what's left above the keypad; its rows scroll inside it, and it gives way to alerts down to a few rows. */
+.today-list {
+  flex: 1 1 auto; min-height: 88px; display: flex; flex-direction: column;
+  background: var(--surface); border-radius: 18px; box-shadow: var(--shadow); padding: 8px 14px 4px;
+}
+.tl-head { display: flex; justify-content: space-between; align-items: baseline; flex: none; padding: 2px 0 4px; font-size: 13px; font-weight: 700; color: var(--muted); }
+.tl-head b { font-family: var(--num); font-weight: 650; color: var(--ink); }
+.tl-rows { flex: 1 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.tl-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 0; border-top: 1px solid var(--line); }
+.tl-row:first-child { border-top: 0; }
+.tl-row:active { opacity: .55; }
+.tl-row .pill { flex: none; min-width: 44px; text-align: center; }
+.tl-what { flex: 1 1 auto; min-width: 0; font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tl-what small { display: block; font-size: 12px; font-weight: 500; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+.tl-what .note-add { color: var(--hi); }
+.tl-row b { flex: none; font-family: var(--num); font-weight: 650; font-size: 15px; }
+.tl-row.off b { color: var(--muted); }
+.tl-empty { margin: auto 0; padding: 4px 0 10px; text-align: center; font-size: 13.5px; color: var(--muted); }
 @keyframes drop { from { transform: translateY(-6px); opacity: 0; } }
 
 /* ---------- today ---------- */
@@ -378,11 +402,8 @@ input { -webkit-user-select: text; user-select: text; }
 .foot { position: sticky; z-index: 2; bottom: 0; display: flex; gap: 8px; margin-top: 16px; background: var(--bg); box-shadow: 0 -12px 18px -6px var(--bg); }
 .foot::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: calc(env(safe-area-inset-bottom) + 24px); background: var(--bg); }
 .foot .btn { flex: 1; }
-.btn.save { background: var(--good); color: #fff; }
 .btn.confirm { background: var(--bad); color: #fff; }
 .sub-note { display: block; font-size: 12px; font-weight: 400; color: var(--muted); }
-.calc-out { margin: 2px 0 8px; font-size: 14px; line-height: 1.4; }
-.calc-out:empty { display: none; }
 .link { display: block; width: 100%; padding: 14px; text-align: center; color: var(--muted); font-size: 14px; }
 .pay-row { display: flex; gap: 8px; }
 .pay-row input { flex: 1; width: auto; text-align: left; }

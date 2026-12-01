@@ -8,7 +8,7 @@
   // version needs the matching budget.js and index.html: if they aren't there, drop the cached copies and load
   // again from the network (once per tab, so a real outage can't loop).
   const fits = B && typeof B.dayRun === 'function' && typeof B.piggy === 'function' && typeof B.dailyLimitFor === 'function'
-    && ['ringArc', 'piggyVal', 'asks', 'pigFill'].every(id => document.getElementById(id));
+    && ['ringArc', 'piggyVal', 'asks', 'pigFill', 'askBar', 'todayList'].every(id => document.getElementById(id));
   if (!fits) {
     let again = false;
     try { again = !sessionStorage.getItem('spendpad.healed'); sessionStorage.setItem('spendpad.healed', '1'); } catch (e) { /* no storage: don't loop */ }
@@ -166,6 +166,7 @@
   function render(animate) {
     const day = B.today();
     view = B.compute(data, day);
+    if (strip && (!data.entries[strip.id] || data.entries[strip.id].deleted)) hideStrip();
     view.day = day;
     const { daily: d, card: c, salary: s, cfg } = view;
 
@@ -205,8 +206,24 @@
     const who = cfg['name' + device.owner];
     if ($('#whoChip').textContent !== who) { $('#whoChip').textContent = who; fitAmount(); }
     paintAlerts(B.alerts(view, day), day);
+    paintTodayList(day);
 
     if (sheetName) keepSheetFresh();
+  }
+
+  // Today's spends under the dial, newest first. Tapping one opens its strip: delete it, or give it a note.
+  const isSpendEntry = e => e.type === 'spend' || e.type === 'spread' || e.type === 'advance' || e.type === 'piggy';
+  function paintTodayList(day) {
+    const list = view.entries.filter(e => e.date === day && isSpendEntry(e)).sort((a, b) => (b.ts || 0) - (a.ts || 0));
+    const off = e => e.type === 'advance' || e.type === 'piggy';
+    const tag = e => (e.type === 'spread' ? 'spread' : off(e) ? `${e.type === 'piggy' ? 'from the piggy bank' : 'from ' + payMonth(e)}, not in today’s total` : '');
+    const rows = $('#todayList .tl-rows'), top = rows ? rows.scrollTop : 0;
+    $('#todayList').innerHTML = `<div class="tl-head"><span>Today</span>${list.length ? `<b>${money(view.daily.spent)} spent</b>` : ''}</div>` + (list.length
+      ? '<div class="tl-rows">' + list.map(e => `<button type="button" class="tl-row${off(e) ? ' off' : ''}" data-id="${esc(e.id)}"><i class="pill ${METHOD[e.method] ? e.method : 'card'}">${METHOD[e.method] || 'Card'}</i>`
+        + `<span class="tl-what">${e.note ? esc(e.note) : '<span class="note-add">+ note</span>'}<small>${[timeOf(e.ts), esc(view.cfg['name' + e.who] || ''), tag(e)].filter(Boolean).join(' · ')}</small></span>`
+        + `<b>${money(e.amount)}</b></button>`).join('') + '</div>'
+      : '<p class="tl-empty">Nothing spent yet today</p>');
+    if (top && $('#todayList .tl-rows')) $('#todayList .tl-rows').scrollTop = top;
   }
 
   const payDay = c => B.addDays(c.cycle.end, 1); // the next statement day: the bill is paid then
@@ -491,9 +508,9 @@
 
   // The strip after a spend: what was saved, Undo, and optional quick notes. It goes away when
   // the next amount is typed; picking a note attaches it and closes the strip.
-  let strip = null; // { id, msg, over, mode: 'list' | 'subs' | 'type', parent }
-  function showStrip(e, msg, over) {
-    strip = { id: e.id, msg, over, mode: 'list', parent: null };
+  let strip = null; // { id, msg, over, mode: 'list' | 'subs' | 'type', parent, fromList }
+  function showStrip(e, msg, over, fromList) {
+    strip = { id: e.id, msg, over, mode: 'list', parent: null, fromList: !!fromList };
     paintStrip();
   }
   function hideStrip() {
@@ -531,7 +548,7 @@
       body = '<div class="chips">' + pigChip + spreadChip + nextChip + quickNotes().map((n, i) => `<button type="button" class="nchip${n.subs.length ? ' more' : ''}" data-note="${i}">${esc(n.name)}</button>`).join('') +
         '<button type="button" class="nchip type" data-strip="type">✎ Type</button></div>';
     }
-    el.innerHTML = `<div class="strip-head"><span class="saved"><span class="ok">✓</span>${saved}</span><button type="button" data-strip="undo">Undo</button><button type="button" class="strip-x" data-strip="close" aria-label="Close">✕</button></div>` + body;
+    el.innerHTML = `<div class="strip-head"><span class="saved">${strip.fromList ? '' : '<span class="ok">✓</span>'}${saved}</span><button type="button" data-strip="undo">${strip.fromList ? 'Delete' : 'Undo'}</button><button type="button" class="strip-x" data-strip="close" aria-label="Close">✕</button></div>` + body;
     el.hidden = false;
     el.classList.toggle('typing', strip.mode === 'type');
     if (strip.mode === 'type') { const inp = $('#stripInput'); inp.focus(); }
@@ -600,8 +617,7 @@
     opts = opts || {};
     const hint = opts.hint ? `<small>${opts.hint}</small>` : '';
     const type = opts.signed ? 'type="number" data-signed="1"' : 'type="text" inputmode="decimal"';
-    // Calculator fields (data-ckey) only change its draft; everything else saves straight away.
-    return `<label class="field"><span>${label}${hint}</span><span class="money-in"><input ${type} ${opts.calc ? 'data-ckey' : 'data-key'}="${key}" value="${value == null ? '' : esc(value)}" placeholder="${esc(opts.placeholder || '0')}" autocomplete="off"></span></label>`;
+    return `<label class="field"><span>${label}${hint}</span><span class="money-in"><input ${type} data-key="${key}" value="${value == null ? '' : esc(value)}" placeholder="${esc(opts.placeholder || '0')}" autocomplete="off"></span></label>`;
   }
   const freshField = (label, id, value, hint) =>
     `<label class="field"><span>${label}${hint ? `<small>${hint}</small>` : ''}</span><span class="money-in"><input id="${id}" type="text" inputmode="decimal" value="${value == null ? '' : esc(value)}" placeholder="0" autocomplete="off"></span></label>`;
@@ -645,6 +661,12 @@
 
   // The card bill that existed when the app was started (paid from the next month's money).
   const oldBill = () => { const st = view.cfg.start; return st.bill + st.cycleCard + st.cycleUpi; };
+  // The daily limit is changed in Settings, for this month only or from next month on (this month by default),
+  // like salaries: changing this month keeps next month's limit as it was.
+  let limitWhen = 'this';
+  const limitTarget = () => (limitWhen === 'next' ? B.shiftMonth(view.daily.month, 1) : view.daily.month);
+  const limitSeg = () => `<div class="seg">${[['this', monthName(view.daily.month)], ['next', monthName(B.shiftMonth(view.daily.month, 1)) + ' onwards']].map(([k, label]) =>
+    `<button type="button" data-act="limitWhen" data-when="${k}" class="${limitWhen === k ? 'on' : ''}">${label}</button>`).join('')}</div>`;
   // Salaries and fixed costs are edited for this month or from next month on (next by default).
   // In the start month only "from next month" exists: October runs on the bank balance it started with.
   let editWhen = 'next';
@@ -666,7 +688,7 @@
     if (cur && cur.v != null && cur.v !== '') return;
     const earlier = Object.keys(data.settings).filter(k => k.startsWith(prefix + ':') && /^\d{4}-\d{2}$/.test(k.slice(prefix.length + 1)) && k.slice(prefix.length + 1) < nmk).sort();
     const src = earlier.length ? data.settings[earlier[earlier.length - 1]] : data.settings[prefix];
-    data.settings[key] = { v: JSON.parse(JSON.stringify(inherited)), t: Math.max(src ? src.t : 1, cur ? cur.t : 0) };
+    data.settings[key] = { v: JSON.parse(JSON.stringify(inherited)), t: Math.max(src ? src.t : 1, cur ? cur.t : 0, SEED_AT) };
     data.dirty.settings[key] = true;
     // Show the kept amount in next month's box, if it's on screen (and not being typed in).
     const box = $(`#sheetBody [data-key="${key}"]`);
@@ -678,15 +700,10 @@
     setSettings({ ['fixed:' + target]: list });
   }
 
-  // ---------- daily limit calculator ----------
-  // A what-if copy of the settings: change any number and watch the daily limits move. Nothing in the
-  // app changes until Save; closing keeps the changes for when it's opened again. The numbers come from
-  // the same rules the app runs on (budget.js plan), so what it shows is what the app will do.
-  let calcState = null; // { month, which: 'cur' | 'next', over: { settingKey: value } }
   // ---------- ask ----------
   // The conversation lives in memory only: it's gone when the app is closed, and never synced.
   const askState = { log: [], pending: null, draft: '' };
-  const askCtx = () => ({ r: view, B, today: view.day, floor: view.cfg.askFloor });
+  const askCtx = () => ({ r: view, B, today: view.day, floor: view.cfg.askFloor, me: device.owner });
   const md = s => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
   function askBubble(m, last) {
     if (m.you) return `<div class="msg you">${esc(m.text)}</div>`;
@@ -714,113 +731,16 @@
     sheet.scrollTop = sheet.scrollHeight;
   }
 
-  const PINNED = ['salary1', 'salary2', 'emergency', 'fixed'];
-  const inheritedFor = (cfg, prefix, mk) => prefix === 'fixed' ? B.fixedFor(cfg, mk)
-    : prefix === 'emergency' ? B.emergencyFor(cfg, mk) : B.salaryFor(cfg, mk, prefix === 'salary1' ? 1 : 2);
-  const calcMonth = () => (calcState.which === 'cur' ? view.daily.month : B.shiftMonth(view.daily.month, 1));
-  // The settings as they'd be after Save. Changing this month only keeps next month's amount, as the other screens do.
-  function calcSettings() {
-    const s = Object.assign({}, data.settings), mk = view.daily.month, nmk = B.shiftMonth(mk, 1), over = calcState.over;
-    for (const p of PINNED) {
-      const k = p + ':' + nmk, cur = data.settings[k];
-      if ((p + ':' + mk) in over && !(k in over) && !(cur && cur.v != null && cur.v !== '')) s[k] = { v: inheritedFor(view.cfg, p, nmk), t: 0 };
-    }
-    for (const k in over) s[k] = { v: over[k], t: 0 };
-    return s;
-  }
-  const calcView = () => B.compute({ settings: calcSettings(), entries: data.entries }, view.day);
-  // What a key holds now, so typing the same amount back isn't counted as a change.
-  function realValue(key) {
-    const cfg = view.cfg, m = /^(\w+):(\d{4}-\d{2})$/.exec(key);
-    if (m && m[1] === 'dailyLimit') {
-      // What that month gets in the draft without this edit: an earlier month's draft limit carries into it.
-      const s = calcSettings();
-      if (key in data.settings) s[key] = data.settings[key]; else delete s[key];
-      return B.dailyLimitFor(B.configFrom(s), m[2]);
-    }
-    if (m) return inheritedFor(cfg, m[1], m[2]);
-    return { dailyCap: cfg.dailyCap, startBank: cfg.start.bank, startFixedDue: cfg.start.fixedDue }[key];
-  }
-  function setOver(key, v) {
-    if (JSON.stringify(v) === JSON.stringify(realValue(key))) delete calcState.over[key];
-    else calcState.over[key] = v;
-  }
-  // The fixed-cost rows as typed (an unfinished new row is kept).
-  function calcFixedRows() {
-    const now = B.fixedFor(B.configFrom(calcSettings()), calcMonth());
-    return Array.from($$('#sheetBody [data-cfield="name"]'), el => {
-      const i = el.dataset.cfixed, n = B.parseMoney($(`#sheetBody [data-cfixed="${i}"][data-cfield="amount"]`).value);
-      return { name: el.value.trim(), amount: n == null ? 0 : n, via: (now[i] && now[i].via) || 'bank' };
-    });
-  }
-  function onCalcInput(inp) {
-    if (inp.dataset.ckey) {
-      const key = inp.dataset.ckey, n = B.parseMoney(inp.value);
-      // A set limit carries into later months, so emptying the box saves 0: "work it out" from this month on.
-      if (key.startsWith('dailyLimit:')) setOver(key, n > 0 ? n : realValue(key) ? 0 : null);
-      else if (key === 'dailyCap') {
-        const c = view.cfg.dailyCap;
-        setOver(key, n > 0 ? { from: c ? c.from : view.daily.month, amount: n } : null);
-      } else setOver(key, n == null ? 0 : n); // an empty box is ₹0
-    } else if (inp.dataset.cfixed != null) setOver('fixed:' + calcMonth(), calcFixedRows());
-    else return;
-    updateCalc();
-  }
   // With the daily limit box empty: money ÷ days, under the cap.
   function autoLimit(p, cfg) {
     const cap = cfg.dailyCap && p.month >= cfg.dailyCap.from ? cfg.dailyCap.amount : null;
     return cap != null && p.auto > cap ? cap : p.auto;
   }
-  const CV = {
-    carried: p => money(p.carried),
-    leftNote: (p, q) => {
-      if (p === q.cur) return 'in the bank on the 1st, piggy bank included';
-      return p.carried >= q.cur.emergency + q.cur.savedBefore + q.cur.saved ? 'its piggy bank, still in the bank' : 'less than its piggy bank: overspent';
-    },
-    fixedTotal: p => money(-(p.fixed + p.fixedCard)),
-    savedBefore: p => money(-p.savedBefore),
-    card: p => money(-p.card),
-    borrowed: p => money(-p.borrowed),
-    money: p => money(p.money),
-    carry: p => money((p.carry || 0) + (p.owed || 0)),
-    owed: p => money(-(p.owed || 0)),
-    perDayLabel: p => `÷ ${p.days} days`,
-    perDay: p => money(p.auto) + ' a day',
-    result: p => {
-      const M = monthName(p.month), N = monthName(B.shiftMonth(p.month, 1));
-      if (p.set) {
-        const total = `${money(p.set)} × ${p.days} days = ${money(p.set * p.days)}.`;
-        if (p.borrow > 0) return `${total} That’s ${money(p.borrow)} more than ${M} has, so it comes out of ${N}.`;
-        if (p.saved > 0) return `${total} The other ${money(p.saved)} goes into the piggy bank.`;
-        return `${total} That uses exactly ${M}’s money.`;
-      }
-      if (p.money <= 0) return `${M} has no money left to spend${p.money < 0 ? ` (${money(-p.money)} short)` : ''}. Set a daily limit to borrow it from ${N}.`;
-      if (p.saved > 0) return `Works itself out: capped at ${money(p.cap)} a day, and the other ${money(p.saved)} goes into the piggy bank.`;
-      return `Works itself out: ${money(p.limit)} a day. Whatever isn’t spent carries into ${N}.`;
-    },
-    thenLabel: (p, q) => `${monthName(q.next.month)} then`,
-    then: (p, q) => `${money(q.next.limit)}/day` + (q.next.borrow > 0 ? ` · ${money(q.next.borrow)} from ${monthName(B.shiftMonth(q.next.month, 1)).slice(0, 3)}` : q.next.saved > 0 ? ` · +\u2060${money(q.next.saved)} saved` : ''),
-  };
-  const CSHOW = { borrowed: p => p.borrowed > 0, savedBefore: p => p.savedBefore > 0, carry: p => Math.abs((p.carry || 0) + (p.owed || 0)) >= 0.01, owed: p => p.owed > 0 };
-  function updateCalc() {
-    if (sheetName !== 'calc' || !calcState) return;
-    const cv = calcView(), q = cv.plan, p = q[calcState.which];
-    for (const el of $$('#sheetBody [data-cv]')) el.textContent = CV[el.dataset.cv](p, q);
-    for (const el of $$('#sheetBody [data-cshow]')) el.hidden = !CSHOW[el.dataset.cshow](p, q);
-    const lim = $(`#sheetBody [data-ckey="dailyLimit:${p.month}"]`);
-    if (lim) lim.placeholder = inr.format(autoLimit(p, cv.cfg));
-    const foot = $('#calcFoot'), dirty = String(Object.keys(calcState.over).length > 0);
-    if (foot && foot.dataset.dirty !== dirty) { foot.dataset.dirty = dirty; foot.innerHTML = calcFootInner(dirty === 'true'); }
-  }
-  const calcFootInner = dirty => dirty
-    ? '<button class="btn ghost" type="button" data-act="calcReset">Undo changes</button><button class="btn save" type="button" data-act="calcSave">Save</button>'
-    : '<button class="btn done" type="button" data-act="close">Done</button>';
-
   const SHEETS = {
     ask() {
       const log = askState.log;
       const intro = Ask.answer({ intent: 'help' }, askCtx());
-      intro.text = [`Ask about your money in your own words: a spend, something to save up for, or where you stand. It works it out with the same rules as the calculator, on this phone.`]
+      intro.text = [`Ask about your money in your own words: what you can spend, what you've spent, why a number is what it is, or what's ahead. It works it out on this phone from the app's own numbers: no AI, nothing sent anywhere, and it never changes them.`]
         .concat(`It says **No** when a month's daily limit would drop below ${money(view.cfg.askFloor)} (change that in ⚙).`, intro.text);
       return head('Ask') + `<div id="askLog" class="ask-log">${log.length ? log.map((m, i) => askBubble(m, i === log.length - 1)).join('') : askBubble({ a: intro }, true)}</div>`;
     },
@@ -873,69 +793,6 @@
         ${d.borrow > 0 ? `<div class="group"><div class="row"><span>Coming out of ${monthName(d.nextMonth.month)}</span><b class="num neg">${money(d.borrow)}</b></div></div>` : ''}
         <h3>${monthName(mk)} so far</h3>
         <div class="group days">${days}</div>`;
-    },
-
-    calc() {
-      if (!calcState || calcState.month !== view.daily.month) calcState = { month: view.daily.month, which: 'cur', over: {} };
-      const cv = calcView(), q = cv.plan, p = q[calcState.which], cfg = cv.cfg, mk = p.month, M = monthName(mk);
-      const prev = monthName(B.shiftMonth(mk, -1)), isCur = p === q.cur;
-      const f = (label, key, value, opts) => moneyField(label, key, value, Object.assign({ calc: true }, opts));
-      const seg = `<div class="seg">${[['cur', q.cur.month], ['next', q.next.month]].map(([k, m]) =>
-        `<button type="button" data-act="calcWhich" data-which="${k}" class="${calcState.which === k ? 'on' : ''}">${monthName(m)}</button>`).join('')}</div>`;
-      const card = p.card > 0 ? `<div class="row"><span>− Card bill to pay</span><b class="num neg" data-cv="card"></b></div>`
-        : p.card < 0 ? `<div class="row"><span>+ Card credit (paid ahead)</span><b class="num pos" data-cv="card"></b></div>` : '';
-      const total = `<div class="row" data-cshow="borrowed"><span>− Borrowed by ${prev}</span><b class="num neg" data-cv="borrowed"></b></div>
-          <div class="row total"><span>${M}’s money</span><b class="num" data-cv="money"></b></div>
-          <div class="row" data-cshow="carry"><span>Of it, carried into the 1st<small class="sub-note">${prev}’s last day</small></span><b class="num" data-cv="carry"></b></div>
-          <div class="row" data-cshow="owed"><span>Still being paid back<small class="sub-note">a spread, from the 1st</small></span><b class="num neg" data-cv="owed"></b></div>
-          <div class="row"><span data-cv="perDayLabel"></span><b class="num" data-cv="perDay"></b></div>`;
-      const grow = isCur ? 0 : p.emergency - q.cur.emergency;
-      // The emergency fund was replaced by the piggy bank; it only shows if a month still has one.
-      const emergency = p.emergency ? f('− Emergency fund', 'emergency:' + mk, p.emergency, { hint: grow > 0 ? `${money(grow)} more than ${prev}` : 'kept aside in the bank' }) : '';
-      let lines;
-      if (p.start) {
-        lines = `<div class="group">
-            ${f(`In the bank on ${fmtDate(p.from)}`, 'startBank', cfg.start.bank)}
-            ${f('− Fixed costs still to pay', 'startFixedDue', cfg.start.fixedDue, { hint: 'this month' })}
-            ${emergency}
-            ${card}${total}
-          </div>`;
-      } else {
-        const rows = B.fixedFor(cfg, mk).map((x, i) => `<div class="field fixed-row">
-            <input class="text" type="text" data-cfixed="${i}" data-cfield="name" value="${esc(x.name)}" placeholder="Name" autocomplete="off">
-            <span class="money-in"><input type="text" inputmode="numeric" data-cfixed="${i}" data-cfield="amount" value="${esc(x.amount)}" placeholder="0" autocomplete="off"></span>
-            <button class="via ${x.via}" type="button" data-act="cFixedVia" data-i="${i}" aria-label="Paid by">${x.via === 'card' ? 'Card' : 'Bank'}</button>
-            <button class="del" type="button" data-act="cFixedDel" data-i="${i}" aria-label="Remove">✕</button></div>`).join('');
-        lines = `<div class="group">
-            <div class="row"><span>Left from ${prev}<small class="sub-note" data-cv="leftNote"></small></span><b class="num" data-cv="carried"></b></div>
-            ${f('+ ' + esc(cfg.name1), 'salary1:' + mk, p.s1, { hint: 'salary' })}
-            ${f('+ ' + esc(cfg.name2), 'salary2:' + mk, p.s2, { hint: 'salary' })}
-          </div>
-          <h3>Fixed costs</h3>
-          <div class="group">
-            ${rows || '<p class="empty-note">No fixed costs</p>'}
-            <div class="row total"><span>− Fixed costs</span><b class="num neg" data-cv="fixedTotal"></b></div>
-          </div>
-          <button class="btn ghost wide" type="button" data-act="cFixedAdd">Add a fixed cost</button>
-          <h3>Kept aside</h3>
-          <div class="group">
-            ${emergency}
-            <div class="row" data-cshow="savedBefore"><span>− Piggy bank<small class="sub-note">kept aside in the bank</small></span><b class="num neg" data-cv="savedBefore"></b></div>
-            ${card}${total}
-          </div>`;
-      }
-      return head('Daily limit calculator') + seg + `
-        ${lines}
-        <h3>${M}’s daily limit</h3>
-        <div class="group">
-          ${f('Daily limit', 'dailyLimit:' + mk, p.set || '', { placeholder: inr.format(autoLimit(p, cfg)), hint: 'leave empty to work it out' })}
-          <p class="calc-out" data-cv="result"></p>
-          ${isCur ? `<div class="row total"><span><span data-cv="thenLabel"></span><small class="sub-note">if ${M} sticks to it</small></span><b class="num wrap" data-cv="then"></b></div>` : ''}
-        </div>
-        <h3>Every month</h3>
-        <div class="group">
-          ${f('Most per day', 'dailyCap', cfg.dailyCap ? cfg.dailyCap.amount : '', { placeholder: 'none', hint: 'anything beyond goes to the piggy bank' })}
-        </div>`;
     },
 
     salary() {
@@ -1067,6 +924,14 @@
             <input type="text" data-qn="${i}" data-qn-field="subs" value="${esc(n.subs.join(', '))}" placeholder="Options, comma-separated" autocomplete="off">
           </div>`).join('') || '<p class="empty-note">None yet</p>'}</div>
         <button class="btn ghost wide" type="button" data-act="qnAdd">Add a quick note</button>
+        <h3>Daily limit</h3>
+        ${limitSeg()}
+        <div class="group">
+          ${moneyField('Daily limit', 'dailyLimit:' + limitTarget(), B.dailyLimitFor(cfg, limitTarget()) || '', { hint: 'leave empty to work it out from the month’s money', placeholder: inr.format(autoLimit(limitTarget() === view.daily.month ? view.plan.cur : view.plan.next, cfg)) })}
+        </div>
+        <div class="group">
+          ${moneyField('Most per day', 'dailyCap', cfg.dailyCap ? cfg.dailyCap.amount : '', { placeholder: 'none', hint: 'any month without a set limit; the rest goes to the piggy bank' })}
+        </div>
         <h3>Ask</h3>
         <div class="group">${moneyField('Say No below', 'askFloor', cfg.askFloor, { hint: 'a month’s daily limit' })}</div>
         <h3>Start fresh</h3>
@@ -1162,18 +1027,12 @@
       el.firstChild.style.width = Math.max(0, Math.min(1, f)) * 100 + '%';
       el.firstChild.className = f > 1 ? 'bad' : f >= 0.8 ? 'warn' : '';
     }
-    updateCalc();
   }
 
   const DONE = '<div class="foot"><button class="btn done" type="button" data-act="close">Done</button></div>';
   // The buttons pinned to the bottom of a sheet, in the thumb's reach.
   function footer() {
     if (sheetName === 'ask') return `<div class="foot ask-foot"><input id="askInput" type="text" enterkeyhint="send" placeholder="Can I spend ₹2,000 next month?" value="${esc(askState.draft)}" autocomplete="off" autocapitalize="sentences"><button class="btn" type="button" data-act="askSend">Ask</button></div>`;
-    if (sheetName === 'today') return '<div class="foot"><button class="btn ghost" type="button" data-act="openCalc">Calculator</button><button class="btn done" type="button" data-act="close">Done</button></div>';
-    if (sheetName === 'calc') {
-      const dirty = Object.keys(calcState.over).length > 0;
-      return `<div id="calcFoot" class="foot" data-dirty="${dirty}">${calcFootInner(dirty)}</div>`;
-    }
     return DONE;
   }
   let rev = 0, sheetStamp = '', selfEdit = false;
@@ -1204,7 +1063,6 @@
   function openSheet(name) {
     hideStrip();
     sheetName = name;
-    if (name === 'calc' && calcState && !Object.keys(calcState.over).length) calcState.which = 'cur'; // nothing unsaved: start on this month
     $('#sheetBody').innerHTML = SHEETS[name]() + footer();
     sheetStamp = stampNow();
     updateCalcs();
@@ -1292,36 +1150,6 @@
       const last = askState.log[askState.log.length - 1], o = last && last.a && last.a.options[+btn.dataset.j];
       if (o && askState.pending) runAsk(o.label, Ask.choose(askState.pending, o.set));
     },
-    openCalc: () => openSheet('calc'),
-    calcWhich(btn) {
-      calcState.which = btn.dataset.which;
-      refreshSheet();
-      $('.sheet').scrollTop = 0;
-    },
-    calcSave() {
-      const over = calcState.over, mk = view.daily.month, nmk = B.shiftMonth(mk, 1);
-      for (const p of PINNED) if ((p + ':' + mk) in over && !((p + ':' + nmk) in over)) pinNextMonth(p, inheritedFor(view.cfg, p, nmk));
-      calcState.over = {};
-      setSettings(over);
-      buzz(15);
-      toast('Saved');
-      refreshSheet();
-    },
-    calcReset() { calcState.over = {}; refreshSheet(); },
-    cFixedVia(btn) {
-      setOver('fixed:' + calcMonth(), calcFixedRows().map((x, i) => (i === +btn.dataset.i ? Object.assign({}, x, { via: x.via === 'card' ? 'bank' : 'card' }) : x)));
-      refreshSheet();
-    },
-    cFixedDel(btn) {
-      setOver('fixed:' + calcMonth(), calcFixedRows().filter((x, i) => i !== +btn.dataset.i));
-      refreshSheet();
-    },
-    cFixedAdd() {
-      setOver('fixed:' + calcMonth(), calcFixedRows().concat({ name: '', amount: 0, via: 'bank' }));
-      refreshSheet();
-      const rows = $$('#sheetBody [data-cfield="name"]');
-      if (rows.length) rows[rows.length - 1].focus();
-    },
     noteEdit(btn) {
       noteTarget = btn.dataset.id;
       noteReturn = sheetName;
@@ -1348,6 +1176,7 @@
       refreshSheet();
     },
     editWhen(btn) { editWhen = btn.dataset.when; refreshSheet(); },
+    limitWhen(btn) { limitWhen = btn.dataset.when; refreshSheet(); },
     fixedVia(btn) {
       const list = B.fixedFor(view.cfg, editTarget()).map((f, i) => (i === +btn.dataset.i ? Object.assign({}, f, { via: f.via === 'card' ? 'bank' : 'card' }) : f));
       setFixed(list);
@@ -1580,10 +1409,11 @@
     if (!b) return;
     const act = b.dataset.strip;
     if (act === 'undo') {
-      const id = strip.id;
+      const id = strip.id, fromList = strip.fromList;
       hideStrip();
+      if (!data.entries[id] || data.entries[id].deleted) return;
       setDeleted(id, true);
-      toast('Undone');
+      if (fromList) toast('Deleted', () => setDeleted(id, false)); else toast('Undone');
     } else if (act === 'close') hideStrip();
     else if (act === 'next' || act === 'piggy' || act === 'spread') {
       const e = data.entries[strip.id];
@@ -1623,8 +1453,14 @@
   for (const btn of $$('main [data-sheet]')) btn.addEventListener('click', () => openSheet(btn.dataset.sheet));
   for (const el of $$('.press')) pressable(el);
   $('#settingsBtn').addEventListener('click', () => openSheet('settings'));
-  $('#calcBtn').addEventListener('click', () => openSheet('calc'));
-  $('#askBtn').addEventListener('click', () => openSheet('ask'));
+  // Ask opens with its box ready to type in (the keyboard comes up with the tap).
+  $('#askBar').addEventListener('click', () => { openSheet('ask'); const inp = $('#askInput'); if (inp) inp.focus(); });
+  $('#todayList').addEventListener('click', ev => {
+    const row = ev.target.closest('[data-id]'), e = row && data.entries[row.dataset.id];
+    if (!e || e.deleted || (strip && strip.mode === 'type')) return;
+    buzz(8);
+    showStrip(e, money(e.amount) + ' · ' + (METHOD[e.method] || 'Card'), false, true);
+  });
   $('#alerts').addEventListener('click', ev => {
     const x = ev.target.closest('[data-dismiss]'), open = ev.target.closest('[data-sheet]');
     if (x) {
@@ -1651,7 +1487,6 @@
     if (btn) ACTIONS[btn.dataset.act](btn);
   });
   $('#sheetBody').addEventListener('input', ev => {
-    if (sheetName === 'calc') onCalcInput(ev.target);
     if (ev.target.id === 'askInput') askState.draft = ev.target.value;
   });
   $('#sheetBody').addEventListener('change', ev => {
@@ -1674,13 +1509,21 @@
       if (key === 'safePct') { v = Math.min(100, Math.max(1, v || 30)); inp.value = v; }
       if (key === 'dailyCap') {
         const c = view.cfg.dailyCap;
-        setSettings({ dailyCap: v ? { from: c ? c.from : B.shiftMonth(view.daily.month, 1), amount: v } : null });
+        setSettings({ dailyCap: v ? { from: c ? c.from : view.daily.month, amount: v } : null });
         return;
       }
       if (key === 'emergencyGrowth') {
         const g = view.cfg.emergencyGrowth;
         const from = /^\d{4}-\d{2}$/.test(g.from) && g.from !== '9999-12' ? g.from : B.shiftMonth(view.daily.month, 1);
         setSettings({ emergencyGrowth: { from, amount: v == null ? 0 : v } });
+        return;
+      }
+      // A daily limit: an empty box saves 0, "work it out", from that month on. Changing this month's keeps next
+      // month's as it was.
+      const lm = /^dailyLimit:(\d{4}-\d{2})$/.exec(key);
+      if (lm) {
+        if (lm[1] === view.daily.month) pinNextMonth('dailyLimit', B.dailyLimitFor(view.cfg, B.shiftMonth(lm[1], 1)) || 0);
+        setSettings({ [key]: v > 0 ? v : 0 });
         return;
       }
       // Editing this month only: keep next month's amount as it was.
