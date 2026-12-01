@@ -146,6 +146,7 @@
   let view = null;      // last computed numbers
   let countDelay = 0;   // lets the big number wait for the flying amount to land
 
+  const RING = 2 * Math.PI * 42; // the ring's length (r = 42)
   function render(animate) {
     const day = B.today();
     view = B.compute(data, day);
@@ -160,14 +161,11 @@
     countTo($('#todayLeft'), d.left, animate, n => money(Math.abs(n)));
     $('#todayBreak').innerHTML = breakdownHTML(d);
     $('#todaySpent').textContent = d.spent ? money(d.spent) + ' spent' : '';
-    $('#todayBar').style.width = frac * 100 + '%';
-    // Next month if this month sticks to its daily limit (the calculator's figure): spending within the
-    // limit doesn't move it, going over the month's money does. What it saves or borrows is in the calculator
-    // (it doesn't fit on one line on a phone).
-    const nf = d.nextMonth.fullUse;
-    $('#nextLabel').textContent = `${monthName(d.nextMonth.month)} if you keep to ${money(d.limit)}`;
-    countTo($('#nextLimit'), nf.limit, animate, n => money(n) + '/day');
-    $('#nextLimit').classList.toggle('neg', nf.limit < 0);
+    // The ring: how much of today's money is still there.
+    const leftFrac = d.available > 0 ? Math.max(0, Math.min(1, d.left / d.available)) : 0;
+    $('#ringArc').style.strokeDashoffset = String(RING * (1 - leftFrac));
+    $('#ringArc').classList.toggle('empty', leftFrac === 0);
+    $('#ringPct').textContent = Math.round(leftFrac * 100) + '%';
     $('#todayCard').classList.toggle('over', over);
     $('#todayCard').classList.toggle('warn', !over && frac >= 0.8);
 
@@ -178,15 +176,16 @@
       : `salary <b>${money(s.total)}</b><br>${esc(cfg.name1)} <b>${money(s.s1)}</b> + ${esc(cfg.name2)} <b>${money(s.s2)}</b>`;
 
     countTo($('#cardOwed'), c.owed, animate);
-    $('#cardDue').textContent = c.bill.overdue ? 'Overdue since ' + fmtDate(c.bill.overdueSince) : 'Due ' + fmtDate(c.next.date) + ' · ' + inDays(c.next.inDays);
+    // Each bill is paid the day it's generated (the statement day), so that's the day shown.
+    $('#cardDue').textContent = c.bill.overdue ? 'Overdue since ' + fmtDate(c.bill.overdueSince)
+      : c.bill.left > 0 ? 'Bill out · pay it now' : 'Pay on ' + fmtDate(payDay(c)) + ' · ' + inDays(c.cycle.closesIn + 1);
     $('#cardTile').classList.toggle('alert', c.bill.overdue);
     const u = c.util, uFrac = u.safe ? u.used / u.safe : 0;
     $('#utilBar').parentNode.hidden = $('#cardUtil').hidden = !u.limit;
     $('#utilBar').style.width = Math.min(1, uFrac) * 100 + '%';
     $('#utilBar').className = uFrac > 1 ? 'bad' : uFrac >= 0.8 ? 'warn' : '';
     $('#cardUtil').textContent = `${pctText(u)} of limit · ` + (u.room >= 0 ? `${money(u.room)} to ${u.safePct}%` : `${money(-u.room)} over ${u.safePct}%`);
-    countTo($('#emerg'), s.emergency, animate);
-    $('#emergSub').textContent = cfg.emergencyGrowth.amount ? `set aside · +${money(cfg.emergencyGrowth.amount)}/month` : 'set aside';
+    paintPiggy(animate);
 
     countTo($('#cycleCard'), c.cycle.card, animate);
     countTo($('#cycleUpi'), c.cycle.upi, animate);
@@ -195,6 +194,90 @@
     paintAlerts(B.alerts(view, day), day);
 
     if (sheetName) keepSheetFresh();
+  }
+
+  const payDay = c => B.addDays(c.cycle.end, 1); // the next statement day: the bill is paid then
+
+  // The piggy bank tile: what's in it (or, in a month using last month's, what's left to spend of that),
+  // and a little pig that fills up as it grows.
+  function paintPiggy(animate) {
+    const p = view.piggy;
+    countTo($('#piggyVal'), p.open ? p.toSpend : p.total, animate);
+    $('#piggySub').textContent = p.open ? `to spend · ${money(p.growing)} new` : p.perDay ? `+${money(p.perDay)} a day` : 'grows with what’s left';
+    const frac = p.open ? (p.saved > 0 ? p.growing / p.saved : 0) : (p.endOfMonth > 0 ? p.total / p.endOfMonth : 0);
+    $('#pigFill').style.transform = `translateY(${(47 - Math.max(0, Math.min(1, frac)) * 41).toFixed(2)}px)`;
+  }
+
+  // The month's last day: use its piggy bank next month, or add it to next month's. Either phone can answer.
+  function choosePiggy(v) {
+    const p = view.piggy;
+    setSettings({ ['piggy:' + p.month]: v });
+    buzz(15);
+    toast(v === 'use' ? `${monthName(p.month)}’s piggy bank is yours to spend in ${monthName(p.next)}` : `Added to ${monthName(p.next)}’s piggy bank`);
+    if (sheetName) refreshSheet();
+  }
+
+  // ---------- little moments ----------
+  // A coin drops into the pig (each morning, and when a spend is paid from it), and the pig wobbles.
+  function coinDrop() {
+    if (reduceMotion) return;
+    restartAnim($('#pigCoin'), 'drop-in');
+    setTimeout(() => restartAnim($('.pig'), 'wiggle'), 380);
+  }
+  // Sparkles burst from today's card; each one takes itself away when its animation ends.
+  function sparkle() {
+    if (reduceMotion) return;
+    const r = $('#todayCard').getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+    const colours = ['var(--good)', 'var(--hi)', '#F5B93B', '#FF8FB1'];
+    for (let i = 0; i < 24; i++) {
+      const el = document.createElement('i'), a = i / 24 * Math.PI * 2 + Math.random() * .35, dist = 80 + Math.random() * 100;
+      el.className = 'spark';
+      el.style.left = x + 'px'; el.style.top = y + 'px';
+      el.style.setProperty('--dx', (Math.cos(a) * dist).toFixed(1) + 'px');
+      el.style.setProperty('--dy', (Math.sin(a) * dist * .65).toFixed(1) + 'px');
+      el.style.background = el.style.color = colours[i % colours.length];
+      if (i % 3 === 0) el.style.borderRadius = '50%';
+      el.addEventListener('animationend', () => el.remove());
+      document.body.appendChild(el);
+    }
+  }
+  // The first time the app is seen each day: a celebration if yesterday stayed under its limit, then
+  // that day's coin into the piggy bank.
+  function dailyMoments() {
+    if (!view || document.hidden || device.momentDay === view.day) return;
+    device.momentDay = view.day;
+    saveDevice();
+    const y = view.daily.history.find(h => h.date === B.addDays(view.day, -1));
+    let wait = 350;
+    if (y && y.left >= 0) {
+      setTimeout(() => { sparkle(); buzz(20); toast(`Under the limit yesterday · ${money(y.left)} carried over`); }, wait);
+      wait += 900;
+    }
+    if (view.piggy.perDay > 0) setTimeout(coinDrop, wait);
+  }
+
+  // Cards tilt towards the finger and glow where it presses; keys ripple out from it.
+  function pressable(el) {
+    const at = ev => {
+      const r = el.getBoundingClientRect(), x = (ev.clientX - r.left) / r.width, y = (ev.clientY - r.top) / r.height;
+      el.style.setProperty('--gx', (x * 100).toFixed(1) + '%');
+      el.style.setProperty('--gy', (y * 100).toFixed(1) + '%');
+      el.style.setProperty('--rx', ((.5 - y) * 6).toFixed(2) + 'deg');
+      el.style.setProperty('--ry', ((x - .5) * 6).toFixed(2) + 'deg');
+    };
+    el.addEventListener('pointerdown', ev => { if (!reduceMotion) { at(ev); el.classList.add('pressing'); } });
+    el.addEventListener('pointermove', ev => { if (el.classList.contains('pressing')) at(ev); });
+    for (const type of ['pointerup', 'pointercancel', 'pointerleave']) el.addEventListener(type, () => el.classList.remove('pressing'));
+  }
+  function ripple(el, ev) {
+    if (reduceMotion) return;
+    const r = el.getBoundingClientRect(), size = Math.max(r.width, r.height) * 2.2, dot = document.createElement('span');
+    dot.className = 'ripple';
+    dot.style.width = dot.style.height = size + 'px';
+    dot.style.left = ev.clientX - r.left - size / 2 + 'px';
+    dot.style.top = ev.clientY - r.top - size / 2 + 'px';
+    dot.addEventListener('animationend', () => dot.remove());
+    el.appendChild(dot);
   }
 
   // "₹631 + ₹100 carried over" / "₹631 − ₹200 overspent": the month's fixed daily limit plus what earlier days left.
@@ -215,13 +298,17 @@
     if (a.id === 'card-overdue') return `Card bill ${money(a.amount)} overdue by ${a.days} day${a.days === 1 ? '' : 's'}`;
     if (a.id === 'card-due') return `Card bill ${money(a.amount)} due ${inDays(a.days)} (${fmtDate(a.date)})`;
     if (a.id === 'card-util') return `Card at ${pctText({ pct: a.pct, room: -1 })} of limit: pay ${money(a.amount)} to get back under ${a.safePct}%`;
+    if (a.id === 'card-out') return `Card bill ${money(a.amount)} is out: pay it now`;
     if (a.id === 'over-today') return `Over today’s limit by ${money(a.amount)}`;
     return a.amount > 0 ? `This month’s money is used up: ${money(a.amount)} over` : 'This month’s money is used up';
   }
   function paintAlerts(list, day) {
     const hidden = device.dismissed || {};
-    $('#alerts').innerHTML = list.filter(a => hidden[a.id] !== day).map(a =>
-      `<div class="alert ${a.level}"><button type="button" class="alert-msg" data-sheet="${a.sheet}">${esc(alertText(a))}</button><button type="button" class="alert-x" data-dismiss="${a.id}" aria-label="Hide until tomorrow">✕</button></div>`
+    $('#alerts').innerHTML = list.filter(a => a.id === 'piggy-ask' || hidden[a.id] !== day).map(a => a.id === 'piggy-ask'
+      // The month's last day: the one question that needs an answer, so it has its buttons right here.
+      ? `<div class="alert piggy-ask"><span class="alert-msg"><b>${monthName(a.month)}’s piggy bank: ${money(a.amount)} tonight.</b> Use it in ${monthName(a.next)}?</span>
+          <span class="alert-btns"><button type="button" class="btn small" data-piggy="use">Use it in ${monthName(a.next)}</button><button type="button" class="btn small ghost" data-piggy="keep">Add to ${monthName(a.next)}’s</button></span></div>`
+      : `<div class="alert ${a.level}"><button type="button" class="alert-msg" data-sheet="${a.sheet}">${esc(alertText(a))}</button><button type="button" class="alert-x" data-dismiss="${a.id}" aria-label="Hide until tomorrow">✕</button></div>`
     ).join('');
   }
 
@@ -331,8 +418,8 @@
     const el = $('#strip');
     if (!strip) { hideStrip(); return; }
     const e = data.entries[strip.id];
-    const adv = !!e && e.type === 'advance';
-    const saved = esc(strip.msg) + (adv ? ' · from ' + payMonth(e) : strip.over ? ' · over limit' : '') + (e && e.note ? ' · ' + esc(e.note) : '');
+    const adv = !!e && e.type === 'advance', pig = !!e && e.type === 'piggy';
+    const saved = esc(strip.msg) + (adv ? ' · from ' + payMonth(e) : pig ? ' · from the piggy bank' : strip.over ? ' · over limit' : '') + (e && e.note ? ' · ' + esc(e.note) : '');
     let body;
     if (strip.mode === 'subs') {
       body = `<div class="chips"><button type="button" class="nchip back" data-strip="back">‹ Back</button>` +
@@ -342,7 +429,11 @@
     } else {
       // First chip: pay for this spend out of next month's money instead of today's limit (tap again to undo).
       const nextChip = e ? `<button type="button" class="nchip next${adv ? ' hi' : ''}" data-strip="next" aria-pressed="${adv}">${adv ? '✓ ' : ''}From ${payMonth(e)}</button>` : '';
-      body = '<div class="chips">' + nextChip + quickNotes().map((n, i) => `<button type="button" class="nchip${n.subs.length ? ' more' : ''}" data-note="${i}">${esc(n.name)}</button>`).join('') +
+      // In a month using last month's piggy bank: pay for this spend out of it (only if it has enough).
+      const p = view.piggy;
+      const pigChip = e && p.open && (pig || p.toSpend >= e.amount)
+        ? `<button type="button" class="nchip next${pig ? ' hi' : ''}" data-strip="piggy" aria-pressed="${pig}">${pig ? '✓ ' : ''}From piggy bank</button>` : '';
+      body = '<div class="chips">' + pigChip + nextChip + quickNotes().map((n, i) => `<button type="button" class="nchip${n.subs.length ? ' more' : ''}" data-note="${i}">${esc(n.name)}</button>`).join('') +
         '<button type="button" class="nchip type" data-strip="type">✎ Type</button></div>';
     }
     el.innerHTML = `<div class="strip-head"><span class="saved"><span class="ok">✓</span>${saved}</span><button type="button" data-strip="undo">Undo</button><button type="button" class="strip-x" data-strip="close" aria-label="Close">✕</button></div>` + body;
@@ -417,6 +508,8 @@
     // Calculator fields (data-ckey) only change its draft; everything else saves straight away.
     return `<label class="field"><span>${label}${hint}</span><span class="money-in"><input ${type} ${opts.calc ? 'data-ckey' : 'data-key'}="${key}" value="${value == null ? '' : esc(value)}" placeholder="${esc(opts.placeholder || '0')}" autocomplete="off"></span></label>`;
   }
+  const freshField = (label, id, value, hint) =>
+    `<label class="field"><span>${label}${hint ? `<small>${hint}</small>` : ''}</span><span class="money-in"><input id="${id}" type="text" inputmode="decimal" value="${value == null ? '' : esc(value)}" placeholder="0" autocomplete="off"></span></label>`;
   const dayField = (label, key, value, hint) =>
     `<label class="field"><span>${label}<small>${hint}</small></span><input type="text" inputmode="numeric" pattern="[0-9]*" data-key="${key}" value="${esc(value)}" autocomplete="off"></label>`;
   const textField = (label, key, value, placeholder) =>
@@ -429,12 +522,12 @@
     }
     const pill = e.type === 'pay' ? '<i class="pill pay">Paid</i>' : `<i class="pill ${METHOD[e.method] ? e.method : 'card'}">${METHOD[e.method] || 'Card'}</i>`;
     const when = (e.type === 'pay' ? fmtDate(e.date) + ', ' : '') + timeOf(e.ts);
-    const spend = e.type === 'spend' || e.type === 'advance', adv = e.type === 'advance';
+    const spend = e.type === 'spend' || e.type === 'advance' || e.type === 'piggy', adv = e.type === 'advance' || e.type === 'piggy';
     const note = spend
       ? (e.note ? `<span class="note-text">${esc(e.note)}</span>` : '<span class="note-add">+ note</span>')
       : '';
     // A spend paid from next month's money is listed on its day but not added to the day's total.
-    const tag = adv ? `<span class="next-tag">From ${payMonth(e)}’s money · not in today’s total</span>` : '';
+    const tag = adv ? `<span class="next-tag">${e.type === 'piggy' ? 'From the piggy bank' : `From ${payMonth(e)}’s money`} · not in today’s total</span>` : '';
     const main = `${pill}<span class="meta">${when} · ${esc(name)}${tag}${note}</span>`;
     const left = spend
       ? `<button class="note-btn" type="button" data-act="noteEdit" data-id="${esc(e.id)}">${main}</button>`
@@ -541,7 +634,7 @@
   // What a key holds now, so typing the same amount back isn't counted as a change.
   function realValue(key) {
     const cfg = view.cfg, m = /^(\w+):(\d{4}-\d{2})$/.exec(key);
-    if (m) return m[1] === 'dailyLimit' ? cfg.dailyLimits[m[2]] || null : inheritedFor(cfg, m[1], m[2]);
+    if (m) return m[1] === 'dailyLimit' ? B.dailyLimitFor(cfg, m[2]) : inheritedFor(cfg, m[1], m[2]);
     return { dailyCap: cfg.dailyCap, startBank: cfg.start.bank, startFixedDue: cfg.start.fixedDue }[key];
   }
   function setOver(key, v) {
@@ -559,7 +652,8 @@
   function onCalcInput(inp) {
     if (inp.dataset.ckey) {
       const key = inp.dataset.ckey, n = B.parseMoney(inp.value);
-      if (key.startsWith('dailyLimit:')) setOver(key, n > 0 ? n : null); // empty: works itself out
+      // A set limit carries into later months, so emptying the box saves 0: "work it out" from this month on.
+      if (key.startsWith('dailyLimit:')) setOver(key, n > 0 ? n : realValue(key) ? 0 : null);
       else if (key === 'dailyCap') {
         const c = view.cfg.dailyCap;
         setOver(key, n > 0 ? { from: c ? c.from : view.daily.month, amount: n } : null);
@@ -576,8 +670,8 @@
   const CV = {
     carried: p => money(p.carried),
     leftNote: (p, q) => {
-      if (p === q.cur) return 'in the bank on the 1st, emergency fund included';
-      return p.carried >= q.cur.emergency + q.cur.savedBefore + q.cur.saved ? 'its emergency fund, still in the bank' : 'less than its emergency fund: overspent';
+      if (p === q.cur) return 'in the bank on the 1st, piggy bank included';
+      return p.carried >= q.cur.emergency + q.cur.savedBefore + q.cur.saved ? 'its piggy bank, still in the bank' : 'less than its piggy bank: overspent';
     },
     fixedTotal: p => money(-(p.fixed + p.fixedCard)),
     savedBefore: p => money(-p.savedBefore),
@@ -591,11 +685,11 @@
       if (p.set) {
         const total = `${money(p.set)} × ${p.days} days = ${money(p.set * p.days)}.`;
         if (p.borrow > 0) return `${total} That’s ${money(p.borrow)} more than ${M} has, so it comes out of ${N}.`;
-        if (p.saved > 0) return `${total} The other ${money(p.saved)} goes into the emergency fund.`;
+        if (p.saved > 0) return `${total} The other ${money(p.saved)} goes into the piggy bank.`;
         return `${total} That uses exactly ${M}’s money.`;
       }
-      if (p.money <= 0) return `${M} has no money left to spend${p.money < 0 ? ` (${money(-p.money)} short)` : ''}. Lower the emergency fund, or set a daily limit to borrow it from ${N}.`;
-      if (p.saved > 0) return `Works itself out: capped at ${money(p.cap)} a day, and the other ${money(p.saved)} goes into the emergency fund.`;
+      if (p.money <= 0) return `${M} has no money left to spend${p.money < 0 ? ` (${money(-p.money)} short)` : ''}. Set a daily limit to borrow it from ${N}.`;
+      if (p.saved > 0) return `Works itself out: capped at ${money(p.cap)} a day, and the other ${money(p.saved)} goes into the piggy bank.`;
       return `Works itself out: ${money(p.limit)} a day. Whatever isn’t spent carries into ${N}.`;
     },
     thenLabel: (p, q) => `${monthName(q.next.month)} then`,
@@ -629,7 +723,7 @@
       if (!e) return head('Note') + '<p class="note">That spend is gone.</p>';
       const picks = quickNotes().flatMap(n => (n.subs.length ? n.subs.map(x => n.name + ' · ' + x) : [n.name]));
       return head('Note') + `
-        <p class="note">${money(e.amount)} · ${METHOD[e.method] || 'Card'} · ${fmtDate(e.date, true)}, ${timeOf(e.ts)}${e.type === 'advance' ? ` · from ${payMonth(e)}’s money` : ''}</p>
+        <p class="note">${money(e.amount)} · ${METHOD[e.method] || 'Card'} · ${fmtDate(e.date, true)}, ${timeOf(e.ts)}${e.type === 'advance' ? ` · from ${payMonth(e)}’s money` : e.type === 'piggy' ? ' · from the piggy bank' : ''}</p>
         <div class="group"><div class="note-pick">${picks.map(p => `<button type="button" class="nchip${p === e.note ? ' hi' : ''}" data-act="notePick" data-note="${esc(p)}">${esc(p)}</button>`).join('')}</div></div>
         <div class="group"><div class="strip-type"><input id="noteInput" type="text" value="${esc(e.note || '')}" placeholder="Or type a note" maxlength="60" autocomplete="off" enterkeyhint="done"><button type="button" class="nchip hi" data-act="noteSave">Save</button></div></div>
         ${e.note ? '<button class="btn ghost wide" type="button" data-act="noteClear">Remove the note</button>' : ''}`;
@@ -638,7 +732,7 @@
     today() {
       const d = view.daily, mk = d.month;
       const byDay = {};
-      for (const e of live('spend').concat(live('advance'), live('in'))) if (B.monthOf(e.date) === mk) (byDay[e.date] = byDay[e.date] || []).push(e);
+      for (const e of live('spend').concat(live('advance'), live('piggy'), live('in'))) if (B.monthOf(e.date) === mk) (byDay[e.date] = byDay[e.date] || []).push(e);
       const days = d.history.map(h => dayBlock(h, (byDay[h.date] || []).sort((a, b) => b.ts - a.ts), h.date === view.day)).join('');
       return head('Daily limit') + `
         <div class="group">
@@ -647,14 +741,13 @@
           <div class="row"><span>Today</span>${calc('todayAvail', 'num')}</div>
           <div class="row"><span>Tomorrow (if nothing more today)</span>${calc('tomorrow', 'num')}</div>
         </div>
-        <p class="note">The daily limit is set on the 1st (the month’s money ÷ its days) and stays the same all month. Whatever you don’t spend is added to tomorrow; whatever you overspend comes off tomorrow, and it keeps adding up until the month ends. The month’s money is what’s in the bank after the fixed costs, the emergency fund and everything owed on the card.${view.salary.inStart && view.cfg.start.billLater && oldBill() ? ` The card bill from before you started (${money(oldBill())}) is paid from ${monthName(d.nextMonth.month)}’s money, so it isn’t taken off here.` : ''}</p>
         <h3>${monthName(d.nextMonth.month)}, as it stands</h3>
         <div class="group">
-          <div class="row"><span>Left in the bank (emergency included)</span>${calc('npCarried', 'num')}</div>
+          <div class="row"><span>Left in the bank (piggy bank included)</span>${calc('npCarried', 'num')}</div>
           <div class="row"><span>+ Salaries</span>${calc('npSalary', 'num pos')}</div>
           <div class="row"><span>− Fixed costs</span>${calc('npFixed', 'num neg')}</div>
           ${d.nextMonth.parts.fixedCard ? `<div class="row"><span>− Fixed costs on the card</span>${calc('npFixedCard', 'num neg')}</div>` : ''}
-          <div class="row"><span>− Emergency fund${d.nextMonth.parts.saved > 0 ? ' (incl. extra saved)' : ''}</span>${calc('npEmerg', 'num neg')}</div>
+          <div class="row"><span>− Piggy bank${d.nextMonth.parts.emergencyPlanned ? ' and emergency fund' : ''}</span>${calc('npEmerg', 'num neg')}</div>
           ${d.nextMonth.parts.cardDebt < 0
             ? `<div class="row"><span>+ Card credit (paid ahead)</span>${calc('npCardCredit', 'num pos')}</div>`
             : `<div class="row"><span>− Card bill still to pay</span>${calc('npCard', 'num neg')}</div>`}
@@ -670,8 +763,7 @@
           <div class="row"><span>${monthName(d.nextMonth.month)}<small class="sub-note">if ${monthName(mk)} sticks to its limit</small></span>${calc('limNext', 'num')}</div>
           <div class="row"><span>Most per day</span>${calc('limCap', 'num')}</div>
         </div>
-        <p class="note">Work them out and change them in the calculator. A limit set for a month is used as it is: if that month’s money can’t cover it, the rest comes out of the next month; if it has more, the rest goes to the emergency fund.${d.borrow > 0 ? ` This month ${money(d.borrow)} is coming out of ${monthName(d.nextMonth.month)}.` : ''}</p>
-        <p class="note">Whatever’s left at the end of ${monthName(mk)} carries into ${monthName(d.nextMonth.month)}, so every ₹1,000 spent now costs ${monthName(d.nextMonth.month)} about ${calc('nextPer1000')} a day. Paying the card bill doesn’t change it: that money is already kept aside.</p>
+        ${d.borrow > 0 ? `<div class="group"><div class="row"><span>Coming out of ${monthName(d.nextMonth.month)}</span><b class="num neg">${money(d.borrow)}</b></div></div>` : ''}
         <h3>${monthName(mk)} so far</h3>
         <div class="group days">${days}</div>`;
     },
@@ -689,7 +781,8 @@
           <div class="row total"><span>${M}’s money</span><b class="num" data-cv="money"></b></div>
           <div class="row"><span data-cv="perDayLabel"></span><b class="num" data-cv="perDay"></b></div>`;
       const grow = isCur ? 0 : p.emergency - q.cur.emergency;
-      const emergency = f('− Emergency fund', 'emergency:' + mk, p.emergency, { hint: grow > 0 ? `${money(grow)} more than ${prev}` : 'kept aside in the bank' });
+      // The emergency fund was replaced by the piggy bank; it only shows if a month still has one.
+      const emergency = p.emergency ? f('− Emergency fund', 'emergency:' + mk, p.emergency, { hint: grow > 0 ? `${money(grow)} more than ${prev}` : 'kept aside in the bank' }) : '';
       let lines;
       if (p.start) {
         lines = `<div class="group">
@@ -718,12 +811,11 @@
           <h3>Kept aside</h3>
           <div class="group">
             ${emergency}
-            <div class="row" data-cshow="savedBefore"><span>− Extra saved before<small class="sub-note">stays in the emergency fund</small></span><b class="num neg" data-cv="savedBefore"></b></div>
+            <div class="row" data-cshow="savedBefore"><span>− Piggy bank<small class="sub-note">kept aside in the bank</small></span><b class="num neg" data-cv="savedBefore"></b></div>
             ${card}${total}
           </div>`;
       }
       return head('Daily limit calculator') + seg + `
-        <p class="note">${isCur ? '' : `If ${monthName(q.cur.month)} spends exactly its daily limit every day. `}Change any number to see the daily limit move. Nothing in the app changes until you tap Save.</p>
         ${lines}
         <h3>${M}’s daily limit</h3>
         <div class="group">
@@ -733,7 +825,7 @@
         </div>
         <h3>Every month</h3>
         <div class="group">
-          ${f('Most per day', 'dailyCap', cfg.dailyCap ? cfg.dailyCap.amount : '', { placeholder: 'none', hint: 'anything beyond goes to the emergency fund' })}
+          ${f('Most per day', 'dailyCap', cfg.dailyCap ? cfg.dailyCap.amount : '', { placeholder: 'none', hint: 'anything beyond goes to the piggy bank' })}
         </div>`;
     },
 
@@ -761,12 +853,10 @@
           <div class="row"><span>Bank spends this month</span>${calc('salBank', 'num neg')}</div>
           <div class="row small">${calc('salWho')}</div>
           <div class="row"><span>Card bills paid this month</span>${calc('salPaid', 'num neg')}</div>
-          <div class="row"><span>Emergency set aside</span>${calc('salEmerg', 'num neg')}</div>
+          <div class="row"><span>Piggy bank (kept aside)</span>${calc('salEmerg', 'num neg')}</div>
           <div class="row total"><span>Bank balance</span><b class="big">${calc('salLeft')}</b></div>
         </div>
-        <p class="note">Card and UPI spends (${calc('salOnCard')} this month) leave the bank when you pay the card bill, so they come off here only then.</p>
         <h3>Money in or out</h3>
-        <p class="note">Money into the bank (interest, a transfer in) is added to today’s limit straight away. Money taken out is a Bank spend for today.</p>
         <div class="group">
           <div class="pay-row"><input id="bankAmount" type="text" inputmode="decimal" placeholder="₹ amount" autocomplete="off"></div>
           <div class="pay-row" style="margin-top:8px"><input id="bankNote" class="text" type="text" placeholder="Note (optional), like Interest" autocomplete="off"></div>
@@ -775,17 +865,13 @@
         </div>
         <h3>Salaries and fixed costs</h3>
         ${seg}
-        <p class="note">${s.inStart ? `These start on 1 ${monthName(nmk)}. ${monthName(mk)} runs on the bank balance you started with.` : editWhen === 'this'
-          ? `Changing ${monthName(mk)} only: ${monthName(nmk)} keeps its own amounts.`
-          : `From ${monthName(nmk)} on. ${monthName(mk)} and earlier months stay as they were.`}</p>
         <div class="group">${textField('Name', 'name1', cfg.name1)}${moneyField('Salary', 'salary1:' + target, B.salaryFor(cfg, target, 1))}</div>
         <div class="group">${textField('Name', 'name2', cfg.name2)}${moneyField('Salary', 'salary2:' + target, B.salaryFor(cfg, target, 2))}</div>
         <div class="group">
           ${fixedRows || '<p class="empty-note">No fixed costs</p>'}
           <div class="row total"><span>Fixed costs, taken off on the 1st</span>${calc('fxTotal', 'num')}</div>
         </div>
-        <button class="btn ghost wide" type="button" data-act="fixedAdd">Add a fixed cost</button>
-        <p class="note">${s.inStart ? `From ${monthName(nmk)}, each month` : 'Each month'} starts from what’s left in the bank plus both salaries, minus the fixed costs, so don’t log them as spends too. Tap Bank / Card to say how each one is paid: card ones are added to the card bill on the 1st instead of leaving the bank.</p>`;
+        <button class="btn ghost wide" type="button" data-act="fixedAdd">Add a fixed cost</button>`;
     },
 
     card() {
@@ -797,14 +883,13 @@
           <h4>Last bill · due ${calc('billDue')}</h4>
           <div class="row"><span>${calc('billState')}</span><b class="num">${calc('billLeft')}</b></div>
         </div>
-        ${view.salary.inStart && view.cfg.start.billLater && view.card.bill.left > 0 ? `<p class="note">Pay this bill from ${monthName(view.daily.nextMonth.month)}’s salary: it’s due ${fmtDate(view.card.bill.due)}, and its money is already set aside out of ${monthName(view.daily.nextMonth.month)}. Paying it before the 1st comes out of ${monthName(view.daily.month)}’s money instead.</p>` : ''}
         <div class="group">
           <h4>This cycle · ${calc('cycleRange')}</h4>
           <div class="row"><span><i class="pill card">Card</i></span>${calc('cycCard', 'num')}</div>
           <div class="row"><span><i class="pill upi">UPI on card</i></span>${calc('cycUpi', 'num')}</div>
           ${view.card.cycle.other ? `<div class="row"><span><i class="pill fee">Fees, refunds &amp; fixed costs</i></span>${calc('cycOther', 'num')}</div>` : ''}
           ${view.card.cycle.paidAhead ? `<div class="row"><span>Paid ahead</span>${calc('cycAhead', 'num pos')}</div>` : ''}
-          <div class="row total"><span>Bill due ${calc('cycDue')}</span><b class="num">${calc('cycTotal')}</b></div>
+          <div class="row total"><span>Pay on ${calc('cycPayDay')}</span><b class="num">${calc('cycTotal')}</b></div>
         </div>
         <h3>Credit limit</h3>
         <div class="group">
@@ -825,17 +910,28 @@
         </div>`;
     },
 
-    emergency() {
-      const cfg = view.cfg, mk = view.daily.month, nmk = B.shiftMonth(mk, 1), n2 = B.shiftMonth(mk, 2);
-      const g = cfg.emergencyGrowth;
-      return head('Emergency fund') + `
+    piggy() {
+      const p = view.piggy, M = monthName(p.month), N = monthName(p.next), P = monthName(B.shiftMonth(p.month, -1));
+      const choice = p.choice === 'use' ? `Using it in ${N}` : p.choice === 'keep' ? `Adding it to ${N}’s` : '';
+      // Months gone by: what each piggy bank came to, and what was chosen for it.
+      const past = Object.keys(view.cfg.piggyUse).filter(m => m < p.month).sort().reverse().map(m => {
+        const end = B.piggy(view.cfg, view.entries, B.addDays(B.shiftMonth(m, 1) + '-01', -1)).endOfMonth;
+        return `<div class="row"><span>${monthName(m)}<small class="sub-note">${view.cfg.piggyUse[m] === 'use' ? `used in ${monthName(B.shiftMonth(m, 1))}` : `added to ${monthName(B.shiftMonth(m, 1))}’s`}</small></span><b class="num">${money(end)}</b></div>`;
+      }).join('');
+      return head('Piggy bank') + `
+        ${p.open ? `<div class="group">
+          <div class="row"><span>${P}’s, to spend</span><b class="big">${money(p.toSpend)}</b></div>
+          ${p.spent ? `<div class="row"><span>Spent from it</span><b class="num">${money(p.spent)}</b></div>` : ''}
+        </div>` : ''}
         <div class="group">
-          ${moneyField(monthName(mk), 'emergency:' + mk, B.emergencyFor(cfg, mk))}
-          ${moneyField(monthName(nmk), 'emergency:' + nmk, B.emergencyFor(cfg, nmk))}
-          ${moneyField('Grows every month by', 'emergencyGrowth', g.amount, { hint: 'set 0 to keep it the same' })}
+          <div class="row"><span>${p.open ? `${M}’s piggy bank` : 'In the piggy bank'}</span><b class="big">${money(p.open ? p.growing : p.total)}</b></div>
+          ${!p.open && p.before ? `<div class="row"><span>From before ${M}</span><b class="num">${money(p.before)}</b></div>` : ''}
+          <div class="row"><span>Grows by</span><b class="num">${money(p.perDay)} a day</b></div>
+          <div class="row total"><span>By the end of ${M}</span><b class="num">${money(p.endOfMonth)}</b></div>
         </div>
-        ${view.salary.savedBefore || view.salary.saved ? `<div class="group"><div class="row"><span>Extra saved (money beyond ${money(cfg.dailyCap ? cfg.dailyCap.amount : 0)}/day)</span><b class="num pos">${money(view.salary.savedBefore + view.salary.saved)}</b></div><div class="row total"><span>Emergency fund this month</span><b class="num">${money(view.salary.emergency)}</b></div></div>` : ''}
-        <p class="note">${g.amount ? `${monthName(nmk)} ${money(B.emergencyFor(cfg, nmk))}, then ${monthName(n2)} ${money(B.emergencyFor(cfg, n2))}, and ${money(g.amount)} more every month after. ` : ''}Kept aside in the bank: taken out of the bank balance and the money the daily limit is worked out from. The amount it grows by comes out of that month’s salary.</p>`;
+        ${p.lastDay && p.endOfMonth > 0 ? `<h3>${choice || `Use it in ${N}?`}</h3>
+        <div class="pay-row"><button class="btn small grow${p.choice === 'use' ? '' : ' ghost'}" type="button" data-act="piggyChoose" data-v="use">Use it in ${N}</button><button class="btn small grow${p.choice === 'keep' ? '' : ' ghost'}" type="button" data-act="piggyChoose" data-v="keep">Add to ${N}’s</button></div>` : ''}
+        ${past ? `<h3>Earlier months</h3><div class="group">${past}</div>` : ''}`;
     },
 
     settings() {
@@ -850,28 +946,28 @@
           <div class="sync-row">${calc('syncStatus', 'note')}<button class="btn small" type="button" data-act="sync">Sync now</button></div>
         </div>
         <h3>Quick notes</h3>
-        <p class="note">Offered after every spend, in this order. Options (comma-separated) open a second row, like Breakfast, Lunch, Dinner.</p>
         <div class="group">${rawNotes().map((n, i) => `<div class="qn-row">
             <div class="qn-line">
               <input type="text" data-qn="${i}" data-qn-field="name" value="${esc(n.name)}" placeholder="Note" autocomplete="off">
               <button class="move" type="button" data-act="qnUp" data-i="${i}" aria-label="Move up"${i === 0 ? ' disabled' : ''}>↑</button>
               <button class="del" type="button" data-act="qnDel" data-i="${i}" aria-label="Remove">✕</button>
             </div>
-            <input type="text" data-qn="${i}" data-qn-field="subs" value="${esc(n.subs.join(', '))}" placeholder="Options (optional)" autocomplete="off">
+            <input type="text" data-qn="${i}" data-qn-field="subs" value="${esc(n.subs.join(', '))}" placeholder="Options, comma-separated" autocomplete="off">
           </div>`).join('') || '<p class="empty-note">None yet</p>'}</div>
         <button class="btn ghost wide" type="button" data-act="qnAdd">Add a quick note</button>
         <h3>Ask</h3>
         <div class="group">${moneyField('Say No below', 'askFloor', cfg.askFloor, { hint: 'a month’s daily limit' })}</div>
-        <h3>Starting numbers</h3>
-        <p class="note">What happened before you started using the app.</p>
+        <h3>Start fresh</h3>
         <div class="group">
-          <label class="field"><span>Started on</span><input type="date" data-type="text" data-key="startDate" value="${esc(st.date || '')}"></label>
-          ${moneyField('In the bank that day', 'startBank', st.bank)}
-          ${moneyField('Fixed costs still to pay', 'startFixedDue', st.fixedDue, { hint: 'that month' })}
-          ${moneyField('Card spends that cycle', 'startCycleCard', st.cycleCard)}
-          ${moneyField('UPI spends that cycle', 'startCycleUpi', st.cycleUpi)}
-          ${moneyField('Unpaid card bill', 'startBill', st.bill)}
+          ${freshField('Bank balance now', 'fBank')}
+          ${freshField('Fixed costs still to pay', 'fFixed', '', 'this month')}
+          ${freshField('Card spends this cycle', 'fCard')}
+          ${freshField('UPI spends this cycle', 'fUpi')}
+          ${freshField('Card bill not paid yet', 'fBill')}
+          ${freshField('Daily limit', 'fLimit', B.dailyLimitFor(cfg, view.daily.month) || '')}
+          ${st.date ? `<div class="row small"><span>Last fresh start</span><span>${fmtDate(st.date)}${st.at ? ', ' + timeOf(st.at) : ''}</span></div>` : ''}
         </div>
+        <button class="btn wide" type="button" data-act="startFresh">Start fresh from now</button>
         <button class="btn ghost wide" type="button" data-act="backup">Download backup</button>`;
     },
   };
@@ -915,6 +1011,7 @@
     cycCard: v => money(v.card.cycle.card),
     cycUpi: v => money(v.card.cycle.upi),
     cycDue: v => fmtDate(v.card.cycle.due),
+    cycPayDay: v => fmtDate(payDay(v.card)),
     cycTotal: v => money(v.card.cycle.net),
     cycOther: v => money(v.card.cycle.other),
     cycAhead: v => money(-v.card.cycle.paidAhead),
@@ -998,7 +1095,7 @@
     const sameDay = sheetStamp.split('|')[0] === view.day;
     const open = Array.from($$('#sheetBody details'), el => el.open);
     // Half-typed amounts survive a refresh (a sync arriving while you type).
-    const typed = ['payAmount', 'bankAmount', 'bankNote'].map(id => [id, ($('#' + id) || {}).value]);
+    const typed = ['payAmount', 'bankAmount', 'bankNote', 'fBank', 'fFixed', 'fCard', 'fUpi', 'fBill', 'fLimit'].map(id => [id, ($('#' + id) || {}).value]);
     $('#sheetBody').innerHTML = SHEETS[sheetName]() + footer();
     sheetStamp = stampNow();
     if (sameDay) $$('#sheetBody details').forEach((el, i) => { if (open[i] != null) el.open = open[i]; });
@@ -1124,6 +1221,30 @@
       refreshSheet();
     },
     // Money in is its own entry; money out is simply a Bank spend for today, so it counts as spending.
+    piggyChoose(btn) { choosePiggy(btn.dataset.v); },
+    // Start fresh from now: the numbers as they are right now. Anything logged before this moment is taken
+    // as already inside them. The emergency fund was replaced by the piggy bank, so none is kept from now on.
+    startFresh(btn) {
+      const val = id => B.parseMoney(($('#' + id) || {}).value);
+      const bank = val('fBank'), limit = val('fLimit');
+      if (bank == null) { restartAnim($('#fBank'), 'shake'); $('#fBank').focus(); return; }
+      if (!btn.classList.contains('confirm')) {
+        btn.classList.add('confirm');
+        btn.textContent = 'Tap again to start fresh';
+        setTimeout(() => { if (btn.isConnected) { btn.classList.remove('confirm'); btn.textContent = 'Start fresh from now'; } }, 4000);
+        return;
+      }
+      const day = B.today(), mk = B.monthOf(day);
+      setSettings({
+        startDate: day, startAt: Date.now(), startBank: bank, startMonthSpent: 0, startBillLater: false,
+        startFixedDue: val('fFixed') || 0, startCycleCard: val('fCard') || 0, startCycleUpi: val('fUpi') || 0, startBill: val('fBill') || 0,
+        ['dailyLimit:' + mk]: limit > 0 ? limit : 0,
+        ['emergency:' + mk]: 0, emergencyGrowth: { from: mk, amount: 0 },
+      });
+      buzz(20);
+      closeSheet();
+      toast('Started fresh from now');
+    },
     bankMove(btn) {
       const input = $('#bankAmount'), noteInput = $('#bankNote'), n = B.parseMoney(input.value);
       if (!(n > 0) || n > 9999999) { restartAnim(input, 'shake'); return; }
@@ -1272,8 +1393,11 @@
 
   let holdTimer = 0;
   $('#pad').addEventListener('pointerdown', ev => {
+    const act = ev.target.closest('.act');
+    if (act) ripple(act, ev);
     const key = ev.target.closest('[data-k]');
     if (!key) return;
+    ripple(key, ev);
     ev.preventDefault();
     key.classList.add('down');
     setTimeout(() => key.classList.remove('down'), 110);
@@ -1295,13 +1419,14 @@
       setDeleted(id, true);
       toast('Undone');
     } else if (act === 'close') hideStrip();
-    else if (act === 'next') {
+    else if (act === 'next' || act === 'piggy') {
       const e = data.entries[strip.id];
       if (!e) return;
-      const adv = e.type !== 'advance';
-      setType(e.id, adv ? 'advance' : 'spend');
+      const to = act === 'next' ? 'advance' : 'piggy';
+      setType(e.id, e.type === to ? 'spend' : to);
       buzz(10);
       paintStrip();
+      if (e.type === 'piggy') coinDrop(); // straight out of the pig
     }
     else if (act === 'back') { strip.mode = 'list'; paintStrip(); }
     else if (act === 'type') { strip.mode = 'type'; paintStrip(); }
@@ -1326,12 +1451,14 @@
   }
 
   for (const btn of $$('main [data-sheet]')) btn.addEventListener('click', () => openSheet(btn.dataset.sheet));
+  for (const el of $$('.press')) pressable(el);
   $('#settingsBtn').addEventListener('click', () => openSheet('settings'));
   $('#calcBtn').addEventListener('click', () => openSheet('calc'));
   $('#askBtn').addEventListener('click', () => openSheet('ask'));
   $('#alerts').addEventListener('click', ev => {
-    const x = ev.target.closest('[data-dismiss]'), open = ev.target.closest('[data-sheet]');
-    if (x) {
+    const x = ev.target.closest('[data-dismiss]'), open = ev.target.closest('[data-sheet]'), pick = ev.target.closest('[data-piggy]');
+    if (pick) choosePiggy(pick.dataset.piggy);
+    else if (x) {
       device.dismissed = Object.assign({}, device.dismissed, { [x.dataset.dismiss]: view.day });
       saveDevice();
       render(false);
@@ -1436,9 +1563,10 @@
     if (document.hidden) return;
     render(false);
     syncNow();
+    dailyMoments();
   });
   addEventListener('online', () => syncNow());
-  setInterval(() => { if (view && B.today() !== view.day) render(false); }, 30000); // past midnight
+  setInterval(() => { if (view && B.today() !== view.day) { render(false); dailyMoments(); } }, 30000); // past midnight
   setInterval(() => { if (!document.hidden) syncNow(); }, 60000);
 
   // ---------- start ----------
@@ -1446,6 +1574,7 @@
   paintAmount();
   paintSync();
   syncNow();
+  setTimeout(dailyMoments, 600);
 
   // Updates install themselves: each time the app is opened or brought back, it checks for a new
   // version; once that's downloaded it takes over and the page reloads onto it, but never while

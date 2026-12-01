@@ -69,13 +69,20 @@
     // it, the difference is borrowed from the next month (which then opens with less); if it has more,
     // the rest goes to the emergency fund.
     const dailyLimits = {};
-    for (const k in settings) if (/^dailyLimit:\d{4}-\d{2}$/.test(k) && +(settings[k] || {}).v > 0) dailyLimits[k.slice(11)] = +settings[k].v;
+    // It stays for the months after, until a month sets its own; 0 means "work it out" from that month on.
+    for (const k in settings) {
+      const v = (settings[k] || {}).v;
+      if (/^dailyLimit:\d{4}-\d{2}$/.test(k) && v != null && v !== '' && +v >= 0) dailyLimits[k.slice(11)] = +v;
+    }
+    // 'piggy:2026-12' = 'use': December's piggy bank can be spent in January; 'keep' adds it to January's.
+    const piggyUse = {};
+    for (const k in settings) if (/^piggy:\d{4}-\d{2}$/.test(k) && settings[k] && (settings[k].v === 'use' || settings[k].v === 'keep')) piggyUse[k.slice(6)] = settings[k].v;
     const c = v('dailyCap');
     const dailyCap = c && typeof c === 'object' && /^\d{4}-\d{2}$/.test(c.from) && +c.amount > 0 ? { from: c.from, amount: +c.amount } : null;
     const g = v('emergencyGrowth');
     const emergencyGrowth = g && typeof g === 'object' && /^\d{4}-\d{2}$/.test(g.from) ? { from: g.from, amount: Math.max(0, +g.amount || 0) } : { from: '9999-12', amount: 0 };
     return {
-      emergencies, fixed, byMonth, statementChanges, emergencyGrowth, dailyCap, dailyLimits,
+      emergencies, fixed, byMonth, statementChanges, emergencyGrowth, dailyCap, dailyLimits, piggyUse,
       name1: v('name1'), name2: v('name2'), salary1: +v('salary1'), salary2: +v('salary2'),
       emergency: +v('emergency'),
       statementDay: +v('statementDay'), dueDay: +v('dueDay'), cardLimit: +v('cardLimit'), safePct: +v('safePct'),
@@ -101,6 +108,7 @@
     const earlier = Object.keys(map).filter(k => k < mk).sort().pop();
     return earlier ? map[earlier] : base;
   };
+  const dailyLimitFor = (cfg, mk) => latestFor(cfg.dailyLimits || {}, mk, null) || null; // null: worked out
   const salaryFor = (cfg, mk, who) => latestFor((cfg.byMonth || {})['salary' + who] || {}, mk, cfg['salary' + who]);
   const fixedFor = (cfg, mk) => latestFor((cfg.byMonth || {}).fixed || {}, mk, cfg.fixed);
   // The emergency fund for a month: the latest amount set for it or an earlier month, plus the monthly
@@ -116,8 +124,9 @@
   // What a month's money allows per day. A daily limit set for the month is used as it is: money it can't
   // cover is borrowed from the next month, money beyond it is saved into the emergency fund. Otherwise it's
   // money ÷ days, capped from the cap's month on, with anything beyond the cap saved too.
+  // A daily limit set for a month stays for the months after it, until another month sets its own.
   function share(cfg, mk, money, days) {
-    const set = (cfg.dailyLimits || {})[mk] || null;
+    const set = dailyLimitFor(cfg, mk);
     const cap = !set && cfg.dailyCap && mk >= cfg.dailyCap.from ? cfg.dailyCap.amount : null;
     const room = (set || cap || 0) * days;
     return { set, cap, base: set, saved: set || cap ? Math.max(0, money - room) : 0, borrow: set ? Math.max(0, room - money) : 0 };
@@ -147,7 +156,7 @@
       const prev = monthOpen(cfg, entries, shiftMonth(mk, -1));
       const t = monthTotals(entries, prev.from, from);
       carried = prev.opening - t.bankOut - t.paid + t.bankIn;
-      savedBefore = prev.savedTotal;
+      savedBefore = r2(prev.savedTotal - piggySpent(entries, prev.from, from));
     }
     const opening = inStart ? (st.bank != null ? st.bank : salary - st.monthSpent) - fixed : carried + salary - fixed;
     const debtBefore = inStart ? st.bill + st.cycleCard + st.cycleUpi : card(cfg, entries, addDays(from, -1)).owed; // signed: negative = paid ahead
@@ -161,6 +170,36 @@
       inStart, from, days, salary, s1, s2, fixedList, fixed, fixedCard, carried, opening, debtBefore, keptDebt, money,
       set: sh.set, cap: sh.cap, base: sh.base, borrow: sh.borrow,
       emergency: planned + sh.saved, emergencyPlanned: emergencyFor(cfg, mk), savedBefore, saved: sh.saved, savedTotal: savedBefore + sh.saved,
+      piggyOpen: !inStart && (cfg.piggyUse || {})[shiftMonth(mk, -1)] === 'use',
+    };
+  }
+  // Spent from the piggy bank between `from` and the day before `until`.
+  function piggySpent(entries, from, until) {
+    let n = 0;
+    for (const e of entries) if (e.type === 'piggy' && e.date >= from && e.date < until) n += e.amount;
+    return r2(n);
+  }
+
+  // ---------- piggy bank ----------
+  // What a month has beyond its daily limit (a set limit × its days) goes into the piggy bank a day at a
+  // time: each morning it grows by that month's share. It stays in the bank, kept aside, and is never part
+  // of a daily limit. On a month's last day you choose: use it next month (it can then be spent, a spend
+  // at a time, with "From piggy bank", and next month's own piggy bank starts from ₹0), or keep it (it's
+  // added to next month's piggy bank). Whatever of it isn't spent goes back into the piggy bank.
+  function piggy(cfg, entries, day) {
+    const mk = monthOf(day), o = monthOpen(cfg, entries, mk);
+    const spent = piggySpent(entries, o.from, addDays(day, 1));
+    const elapsed = Math.min(o.days, daysBetween(o.from, day) + 1);
+    // This month's so far: the day's share each morning, and on the last day exactly what's left of it.
+    const perDay = r2(o.saved / o.days);
+    const growing = elapsed >= o.days ? r2(o.saved) : Math.min(r2(o.saved), r2(perDay * elapsed));
+    const before = r2(o.savedBefore - spent); // from earlier months, less what's been spent of it
+    return {
+      month: mk, next: shiftMonth(mk, 1), open: o.piggyOpen,
+      toSpend: o.piggyOpen ? before : 0, before, growing, total: r2(before + growing),
+      perDay, saved: r2(o.saved), spent,
+      endOfMonth: r2(before + o.saved), lastDay: elapsed === o.days,
+      choice: (cfg.piggyUse || {})[mk] || null,
     };
   }
 
@@ -170,7 +209,10 @@
   // 'advance': a spend paid from next month's money. It's real spending (on the card, or out of the bank),
   // but its own month carries on as if it hadn't happened: it never counts against a day's limit and the
   // Bank balance screen leaves it out. The month after opens with it gone, so that month pays for it.
-  const isSpend = e => e.type === 'spend' || e.type === 'advance';
+  // 'piggy': a spend paid from the piggy bank (last month's, once it was chosen to be used this month). Like
+  // 'advance' it never counts against a day's limit; it comes out of the piggy bank instead.
+  const isSpend = e => e.type === 'spend' || e.type === 'advance' || e.type === 'piggy';
+  const offLimit = e => e.type === 'advance' || e.type === 'piggy';
   const isCardCharge = e => (isSpend(e) && e.method !== 'bank') || e.type === 'adj';
 
   // Fixed costs marked 'paid by card' are charged to the card on the 1st of every month after the start month.
@@ -191,7 +233,7 @@
     const t = { bankOut: 0, paid: 0, onCard: 0, bankIn: 0, byWho: { 1: 0, 2: 0 } };
     for (const e of entries) {
       if (e.date < from || e.date >= until) continue;
-      if (thisMonth && e.type === 'advance') continue;
+      if (thisMonth && offLimit(e)) continue;
       if (e.type === 'pay') t.paid += e.amount;
       else if (e.type === 'in') t.bankIn += e.amount;
       else if (isSpend(e) && e.method === 'bank') { t.bankOut += e.amount; t.byWho[e.who] = (t.byWho[e.who] || 0) + e.amount; }
@@ -465,7 +507,7 @@
     memo = { cfg, entries, map: new Map() };
     try {
       const d = daily(cfg, entries, day);
-      return { cfg, entries, daily: d, card: card(cfg, entries, day), salary: salary(cfg, entries, day), plan: plan(cfg, entries, d) };
+      return { cfg, entries, daily: d, card: card(cfg, entries, day), salary: salary(cfg, entries, day), plan: plan(cfg, entries, d), piggy: piggy(cfg, entries, day) };
     }
     finally { memo = null; }
   }
@@ -477,11 +519,16 @@
     if (c.bill.overdue) out.push({ id: 'card-overdue', level: 'bad', sheet: 'card', amount: c.bill.overdueAmount, date: c.bill.overdueSince, days: c.bill.lateBy });
     const dueSoon = c.next.amount - (c.bill.overdueAmount || 0);
     if (dueSoon > 0 && c.next.inDays >= 0 && c.next.inDays <= 3) out.push({ id: 'card-due', level: 'warn', sheet: 'card', amount: dueSoon, date: c.next.date, days: c.next.inDays });
+    // The bill is paid the day it's generated (the 19th), not on its due date: say so as soon as it's out.
+    else if (c.bill.left > 0 && !c.bill.overdue) out.push({ id: 'card-out', level: 'warn', sheet: 'card', amount: c.bill.left, date: c.bill.due });
     if (c.util.limit && c.util.room < 0) out.push({ id: 'card-util', level: 'bad', sheet: 'card', amount: -c.util.room, pct: c.util.pct, safePct: c.util.safePct });
     if (d.left < 0 && d.spent > 0) out.push({ id: 'over-today', level: 'bad', sheet: 'today', amount: -d.left });
     // The formula always stretches what's left over the remaining days, so the only shortfall is none left at all.
     const end = d.endOfToday != null ? d.endOfToday : d.pool;
     if (end < 0 || (end === 0 && d.daysLeft > 1)) out.push({ id: 'short', level: 'bad', sheet: 'today', amount: end < 0 ? -end : 0 });
+    // The month's last day: use its piggy bank next month, or add it to next month's? Asked until someone answers.
+    const p = r.piggy;
+    if (p && p.lastDay && !p.choice && p.endOfMonth > 0) out.push({ id: 'piggy-ask', level: 'piggy', sheet: 'piggy', amount: p.endOfMonth, month: p.month, next: p.next });
     return out;
   }
 
@@ -512,7 +559,7 @@
 
   const api = {
     DEFAULTS, today, addDays, daysBetween, monthOf, shiftMonth,
-    configFrom, cycleOf, moneyLeft, emergencyFor, salaryFor, fixedFor, dueAfter, daily, card, salary, compute, plan, project, ahead, liveEntries, alerts, merge, parseMoney, fixedCardCharges,
+    configFrom, cycleOf, moneyLeft, piggy, dailyLimitFor, emergencyFor, salaryFor, fixedFor, dueAfter, daily, card, salary, compute, plan, project, ahead, liveEntries, alerts, merge, parseMoney, fixedCardCharges,
   };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.Budget = api;

@@ -23,7 +23,7 @@
   const TOPICS = {
     card: ['card', 'credit', 'bill', 'bills', 'due', 'owe', 'owed', 'outstanding', 'statement', 'upi', 'utilisation', 'utilization'],
     bank: ['bank', 'balance', 'account', 'accounts'],
-    emergency: ['emergency', 'fund', 'funds'],
+    emergency: ['emergency', 'fund', 'funds', 'piggy', 'piggybank'],
     plan: ['salary', 'salaries', 'income', 'fixed', 'emi', 'emis', 'wifi', 'hostel', 'rent'],
     limit: ['limit', 'limits', 'daily', 'left', 'remaining', 'budget', 'allowance'],
   };
@@ -201,7 +201,7 @@
     const word = list => T.some(t => list.includes(t.w));
     const saveW = has(SAVE_W), buyW = has(BUY_W), spendW = has(SPEND_W);
     let topic = null;
-    for (const k of ['card', 'bank', 'emergency', 'plan', 'limit']) if (has(TOPICS[k])) { topic = k; break; }
+    for (const k of ['card', 'emergency', 'bank', 'plan', 'limit']) if (has(TOPICS[k])) { topic = k; break; } // "piggy bank" before "bank"
     const longTime = time && (time.by || time.vague);
     // A bare "december" or "2k" (no question words) can be the answer to "When?" or "How much?".
     const explicit = saveW || spendW || !!topic || has(QUESTION_W) || T.length > 5;
@@ -375,17 +375,24 @@
       return { text };
     }
     if (q.topic === 'bank') {
-      return { text: [`Bank balance: **${money(s.left)}**, after keeping aside the ${money(s.emergency)} emergency fund${s.inStart && s.fixed ? ` and the ${money(s.fixed)} of fixed costs still to pay` : ''}.`] };
+      // What's kept aside: the emergency fund (if a month still has one) and the piggy bank.
+      const kept = [s.emergencyPlanned ? `the ${money(s.emergencyPlanned)} emergency fund` : '', s.emergency - s.emergencyPlanned > 0 ? `the ${money(s.emergency - s.emergencyPlanned)} piggy bank` : '']
+        .concat(s.inStart && s.fixed ? [`the ${money(s.fixed)} of fixed costs still to pay`] : []).filter(Boolean);
+      return { text: [`Bank balance: **${money(s.left)}**${kept.length ? `, after keeping aside ${kept.join(' and ')}` : ''}.`] };
     }
     if (q.topic === 'emergency') {
-      const g = r.cfg.emergencyGrowth, nk = d.nextMonth.month, extra = s.savedBefore + s.saved;
-      return { text: [`Emergency fund: **${money(s.emergency)}**${extra > 0 ? ` (with ${money(extra)} saved beyond the daily cap)` : ''}.${g.amount ? ` It grows by ${money(g.amount)} a month: ${money(B.emergencyFor(r.cfg, nk))} in ${N.month(nk)}.` : ''}`] };
+      const p = r.piggy, text = [];
+      if (p.open) text.push(`**${money(p.toSpend)}** of ${N.month(shift(d.month, -1))}'s piggy bank is left to spend this month.`);
+      text.push(`Piggy bank: **${money(p.open ? p.growing : p.total)}**${p.perDay ? `, growing by ${money(p.perDay)} a day to ${money(p.endOfMonth)} by the end of ${M}` : ''}.`);
+      if (s.emergencyPlanned) text.push(`Emergency fund: ${money(s.emergencyPlanned)}.`);
+      return { text };
     }
     if (q.topic === 'plan') {
       // Next month line by line, as the calculator shows it; the lines add up to its money.
       const p = r.plan.next, list = B.fixedFor(r.cfg, p.month), NM = N.month(p.month);
-      const lines = [[`Left from ${M}`, money(p.carried)], ['+ Salaries', money(p.salary)], ...list.map(f => ['− ' + f.name, money(-f.amount)]), ['− Emergency fund', money(-p.emergency)]];
-      if (p.savedBefore) lines.push(['− Saved earlier', money(-p.savedBefore)]);
+      const lines = [[`Left from ${M}`, money(p.carried)], ['+ Salaries', money(p.salary)], ...list.map(f => ['− ' + f.name, money(-f.amount)])];
+      if (p.emergency) lines.push(['− Emergency fund', money(-p.emergency)]);
+      if (p.savedBefore) lines.push(['− Piggy bank', money(-p.savedBefore)]);
       if (p.borrowed) lines.push([`− Borrowed by ${M}`, money(-p.borrowed)]);
       lines.push([`${NM}'s money`, money(p.money)]);
       return { text: [`${NM}: **${money(p.limit)} a day**, if ${M} sticks to its limit.`], lines };
@@ -404,11 +411,11 @@
     const mk = t ? (t.type === 'day' ? t.date.slice(0, 7) : t.month) : (t === null && q.time && q.time.vague ? null : d.month);
     if (!mk) return { text: ['Which month?'], options: whenOptions(c).slice(1), pending: Object.assign({}, q, { intent: 'status', topic: 'limit' }) };
     if (mk <= d.month) {
-      return { text: [`${M}'s daily limit is **${money(d.limit)} a day** (${r.cfg.dailyLimits[d.month] ? 'you set it' : `worked out from ${M}'s money`}). Today you have ${money(d.left)} left.`] };
+      return { text: [`${M}'s daily limit is **${money(d.limit)} a day** (${B.dailyLimitFor(r.cfg, d.month) ? 'you set it' : `worked out from ${M}'s money`}). Today you have ${money(d.left)} left.`] };
     }
     const months = B.ahead(r.cfg, r.entries, d, mk), m = months[months.length - 1];
     const text = [`${N.month(mk)}: **${money(m.limit)} a day**${m.set ? ' (you set it)' : ''}.`];
-    if (m.saved > 0) text.push(`That's the most per day; the other ${money(m.saved)} goes into the emergency fund.`);
+    if (m.saved > 0) text.push(`${m.set ? 'The' : "That's the most per day; the"} other ${money(m.saved)} goes into the piggy bank.`);
     if (m.borrow > 0) text.push(`It borrows ${money(m.borrow)} from ${N.month(shift(mk, 1))}.`);
     return { text, note: `If ${months.length === 1 ? M : 'every month until then'} sticks to its daily limit.` };
   }
@@ -419,7 +426,7 @@
   }
   const examples = nk => [
     'How much is left today?', `What's my limit in ${nk}?`, `Can I spend ₹2,000 on a trip in ${nk}?`,
-    'How much to save for ₹80,000 in 12 months?', 'When is the card due?', "What's in the emergency fund?",
+    'How much to save for ₹80,000 in 12 months?', 'When is the card due?', "What's in the piggy bank?",
   ];
 
   const api = { parse, follow, choose, answer, examples, like, tokens };

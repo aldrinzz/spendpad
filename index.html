@@ -17,6 +17,8 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+  <!-- A slow colour glow behind everything. -->
+  <div class="glow" aria-hidden="true"><i></i><i></i><i></i></div>
   <main class="app">
     <header class="top">
       <span id="dateLabel" class="date"></span>
@@ -34,31 +36,50 @@
 
     <section class="info">
       <div id="alerts" class="alerts"></div>
-      <button id="todayCard" class="today" type="button" data-sheet="today">
+      <button id="todayCard" class="today press" type="button" data-sheet="today">
         <span class="today-head"><span id="todayLabel" class="label">Left today</span><span id="todaySpent" class="spent"></span></span>
         <span id="todayLeft" class="today-num">₹0</span>
         <span id="todayBreak" class="today-break"></span>
-        <span class="bar"><i id="todayBar"></i></span>
-        <span class="next-month"><span id="nextLabel"></span><b id="nextLimit"></b></span>
+        <!-- Drains as today's money is spent. -->
+        <span class="ring" aria-hidden="true">
+          <svg viewBox="0 0 100 100"><circle class="ring-track" cx="50" cy="50" r="42"/><circle id="ringArc" class="ring-arc" cx="50" cy="50" r="42"/></svg>
+          <span class="ring-txt"><b id="ringPct">100%</b><small id="ringSub">left</small></span>
+        </span>
       </button>
 
-      <button id="salaryTile" class="tile wide" type="button" data-sheet="salary">
+      <button id="salaryTile" class="tile wide press" type="button" data-sheet="salary">
         <span class="tile-main"><span class="label">Bank balance</span><span id="salaryLeft" class="value">₹0</span></span>
         <span id="salaryTotal" class="tile-side"></span>
       </button>
 
       <div class="tiles">
-        <button id="cardTile" class="tile" type="button" data-sheet="card">
+        <button id="cardTile" class="tile press" type="button" data-sheet="card">
           <span class="label">Card owed</span>
           <span id="cardOwed" class="value">₹0</span>
           <span id="cardDue" class="sub"></span>
           <span class="bar util"><i id="utilBar"></i></span>
           <span id="cardUtil" class="sub"></span>
         </button>
-        <button id="emergTile" class="tile" type="button" data-sheet="emergency">
-          <span class="label">Emergency</span>
-          <span id="emerg" class="value">₹0</span>
-          <span id="emergSub" class="sub">set aside</span>
+        <button id="piggyTile" class="tile piggy press" type="button" data-sheet="piggy">
+          <span class="label">Piggy bank</span>
+          <span id="piggyVal" class="value">₹0</span>
+          <span id="piggySub" class="sub"></span>
+          <!-- Fills up as the piggy bank grows; a coin drops in each morning. -->
+          <svg class="pig" viewBox="0 0 64 50" aria-hidden="true">
+            <defs>
+              <clipPath id="pigClip">
+                <ellipse cx="29" cy="28" rx="21" ry="15"/><ellipse cx="47" cy="25" rx="10" ry="9"/>
+                <rect x="53" y="21" width="9" height="10" rx="3.5"/><path d="M40 16 46 6 50 18Z"/>
+                <rect x="14" y="36" width="7" height="11" rx="2.5"/><rect x="35" y="36" width="7" height="11" rx="2.5"/>
+              </clipPath>
+            </defs>
+            <path class="pig-tail" d="M8.5 25c-4.5-.5-5.5-5-2.5-6.5 2.5-1.2 4 1.5 2 3"/>
+            <g clip-path="url(#pigClip)"><rect class="pig-body" width="64" height="50"/><rect id="pigFill" class="pig-fill" width="64" height="50"/></g>
+            <rect class="pig-slot" x="24" y="13" width="11" height="2.6" rx="1.3"/>
+            <circle class="pig-eye" cx="47" cy="21.5" r="1.7"/>
+            <circle class="pig-nose" cx="56.5" cy="26" r="1"/><circle class="pig-nose" cx="59.5" cy="26" r="1"/>
+            <circle id="pigCoin" class="pig-coin" cx="29.5" cy="4" r="4"/>
+          </svg>
         </button>
       </div>
     </section>
