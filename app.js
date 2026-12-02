@@ -421,10 +421,12 @@
     if (a.id === 'card-util') return `Card at ${pctText({ pct: a.pct, room: -1 })} of limit: pay ${money(a.amount)} to get back under ${a.safePct}%`;
     if (a.id === 'card-out') return `Card bill ${money(a.amount)} is out: pay it now`;
     if (a.id === 'over-today') return `Over today’s limit by ${money(a.amount)}`;
+    if (a.id === 'setup') return 'Not set up yet: in ⚙ Settings, connect to the other phone or Start fresh';
     return a.amount > 0 ? `This month’s money is used up: ${money(a.amount)} over` : 'This month’s money is used up';
   }
   let askShown = null; // the day and alerts the last-day question was last brought into view with
   function paintAlerts(list, day) {
+    if (!view.cfg.start.date && !B.salaryFor(view.cfg, view.daily.month, 1) && !B.salaryFor(view.cfg, view.daily.month, 2)) list = [{ id: 'setup', level: 'warn', sheet: 'settings' }];
     const hidden = device.dismissed || {}, shown = list.filter(a => a.id !== 'piggy-ask' && hidden[a.id] !== day);
     $('#alerts').innerHTML = shown.map(a =>
       `<div class="alert ${a.level}"><button type="button" class="alert-msg" data-sheet="${a.sheet}">${esc(alertText(a))}</button><button type="button" class="alert-x" data-dismiss="${a.id}" aria-label="Hide until tomorrow">✕</button></div>`
@@ -820,7 +822,7 @@
           <div class="row"><span>+ Salaries</span>${calc('npSalary', 'num pos')}</div>
           <div class="row"><span>− Fixed costs</span>${calc('npFixed', 'num neg')}</div>
           ${d.nextMonth.parts.fixedCard ? `<div class="row"><span>− Fixed costs on the card</span>${calc('npFixedCard', 'num neg')}</div>` : ''}
-          <div class="row"><span>− Piggy bank${d.nextMonth.parts.emergencyPlanned ? ' and emergency fund' : ''}</span>${calc('npEmerg', 'num neg')}</div>
+          <div class="row"><span>− Piggy bank${d.nextMonth.parts.emergencyPlanned ? ' and emergency fund' : `<small class="sub-note">${calc('npPigParts')}</small>`}</span>${calc('npEmerg', 'num neg')}</div>
           ${d.nextMonth.parts.cardDebt < 0
             ? `<div class="row"><span>+ Card credit (paid ahead)</span>${calc('npCardCredit', 'num pos')}</div>`
             : `<div class="row"><span>− Card bill still to pay</span>${calc('npCard', 'num neg')}</div>`}
@@ -877,6 +879,7 @@
         </div>
         <h3>Salaries and fixed costs</h3>
         ${seg}
+        ${s.inStart ? `<p class="section-note">These are for ${monthName(nmk)} onwards: ${monthName(mk)}’s money comes from the Start fresh numbers.</p>` : ''}
         <div class="group">${textField('Name', 'name1', cfg.name1)}${moneyField('Salary', 'salary1:' + target, B.salaryFor(cfg, target, 1))}</div>
         <div class="group">${textField('Name', 'name2', cfg.name2)}${moneyField('Salary', 'salary2:' + target, B.salaryFor(cfg, target, 2))}</div>
         <div class="group">
@@ -957,7 +960,7 @@
         <h3>Sync with the other phone</h3>
         <div class="group">
           <label class="field col"><span>Sync link</span><input data-dev="syncUrl" type="url" value="${esc(device.syncUrl)}" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-          <label class="field col"><span>Sync key</span><input data-dev="syncKey" type="text" value="${esc(device.syncKey)}" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+          <div class="field col"><span>Sync key</span><span class="key-row"><input data-dev="syncKey" class="secret" type="text" value="${esc(device.syncKey)}" aria-label="Sync key" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="btn small ghost" type="button" data-act="showKey" aria-pressed="false">Show</button></span></div>
           <div class="sync-row">${calc('syncStatus', 'note')}<button class="btn small" type="button" data-act="sync">Sync now</button></div>
         </div>
         <h3>Quick notes</h3>
@@ -1056,6 +1059,10 @@
     npFixed: v => money(-v.daily.nextMonth.parts.fixed),
     npFixedCard: v => money(-v.daily.nextMonth.parts.fixedCard),
     npEmerg: v => money(-v.daily.nextMonth.parts.emergency),
+    npPigParts: v => {
+      const p = v.daily.nextMonth.parts;
+      return p.savedBefore > 0 && p.saved > 0 ? `${monthName(v.daily.month)}’s ${money(p.savedBefore)} + ${monthName(v.daily.nextMonth.month)}’s ${money(p.saved)}` : '';
+    },
     npCard: v => money(-v.daily.nextMonth.parts.cardDebt),
     npCardCredit: v => money(-v.daily.nextMonth.parts.cardDebt),
     fxTotal: () => money(B.fixedFor(view.cfg, editTarget()).reduce((n, f) => n + f.amount, 0)),
@@ -1065,7 +1072,10 @@
     syncStatus: () => syncText(),
   };
   function updateCalcs() {
-    for (const el of $$('#sheetBody [data-calc]')) el.textContent = CALC[el.dataset.calc](view);
+    for (const el of $$('#sheetBody [data-calc]')) {
+      el.textContent = CALC[el.dataset.calc](view);
+      el.classList.toggle('zero', /^\+?\u2060?₹0$/.test(el.textContent));
+    }
     // The card's usage bar: full at the safe line (e.g. 30% of the limit), amber from 80% of it, red past it.
     for (const el of $$('#sheetBody [data-bar="util"]')) {
       const u = view.card.util, f = u.safe ? u.used / u.safe : 0;
@@ -1223,6 +1233,13 @@
     },
     editWhen(btn) { editWhen = btn.dataset.when; refreshSheet(); },
     limitWhen(btn) { limitWhen = btn.dataset.when; refreshSheet(); },
+    showKey(btn) {
+      const input = $('[data-dev="syncKey"]');
+      if (!input) return;
+      const shown = !input.classList.toggle('secret');
+      btn.textContent = shown ? 'Hide' : 'Show';
+      btn.setAttribute('aria-pressed', String(shown));
+    },
     fixedVia(btn) {
       const list = B.fixedFor(view.cfg, editTarget()).map((f, i) => (i === +btn.dataset.i ? Object.assign({}, f, { via: f.via === 'card' ? 'bank' : 'card' }) : f));
       setFixed(list);

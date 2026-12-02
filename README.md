@@ -48,7 +48,7 @@ Always open it from the home-screen icon. It runs full-screen and works without 
 ### 3. Each phone
 
 1. ⚙ → under "This phone belongs to", pick whose phone it is.
-2. Paste the **sync link** and the **sync key** (your secret phrase), then tap **Sync now**. Your names, salaries and everything else come from the Google Sheet. The status should change to "Synced just now".
+2. Paste the **sync link** and the **sync key** (your secret phrase; it stays hidden as dots, tap **Show** to check it), then tap **Sync now**. Your names, salaries and everything else come from the Google Sheet. The status should change to "Synced just now".
 3. On the very first phone, fill in ⚙ → names, salaries, fixed costs and **Start fresh** once; the other phone gets them through the sheet.
 
 The dot on the ⚙ icon shows sync status: green means synced, amber means waiting (for example offline; it catches up automatically), red means a problem. Open ⚙ to see what's wrong.

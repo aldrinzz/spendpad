@@ -530,3 +530,29 @@ input { -webkit-user-select: text; user-select: text; }
 .qn-row input[data-qn-field="subs"] { width: 100%; margin-top: 8px; font-size: 16px; }
 .qn-row .move { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; color: var(--muted); background: var(--field); text-align: center; }
 .note-pick { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* ---------- the sync key, hidden until Show ---------- */
+.key-row { display: flex; gap: 8px; align-items: stretch; }
+.key-row input { flex: 1; width: auto; min-width: 0; }
+.secret { -webkit-text-security: disc; }
+.section-note { margin: -4px 4px 10px; font-size: 13px; line-height: 1.35; color: var(--muted); }
+/* ₹0 in a sum: plain, not red or green. */
+.neg.zero, .pos.zero { color: inherit; }
+/* iPhone with iOS's strip below the app: the home bar is on that strip, so sheets keep only their own 24px. */
+:root.ios-strip .sheet { padding-bottom: 24px; }
+:root.ios-strip .foot::after { height: 24px; }
+
+/* ---------- tap targets: every control at least 44px (icon buttons 44 × 44) ---------- */
+.x { width: 44px; height: 44px; }
+.alert-msg { min-height: 44px; }
+.alert.piggy-ask .alert-msg { min-height: 0; }
+.alert-x { width: 44px; }
+.del { width: 44px; height: 44px; }
+.qn-row .move { width: 44px; height: 44px; }
+.fixed-row .via { height: 44px; }
+.nchip { min-height: 44px; }
+.strip-head button { min-height: 44px; }
+.strip-head .strip-x { width: 44px; }
+#whoChip { min-height: 44px; }
+.alert-btns .btn, .alert-btns .btn.small { min-height: 44px; }
+.list .note-btn { min-height: 44px; align-self: stretch; }
