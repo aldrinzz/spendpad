@@ -112,10 +112,12 @@ input { -webkit-user-select: text; user-select: text; }
   padding: env(safe-area-inset-top) max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left));
 }
 /* iPhone home-screen app (app.js adds .fit): sized from the screen itself, as iOS can open it measuring the
-   screen a little short (a band at the bottom until the first scroll). */
+   screen a little short (a band at the bottom until the first scroll). The page's own backdrop is sized to what
+   iOS measures, so below it only the plain background colour showed, a flat band under the keypad: the glow
+   layer paints the backdrop instead, over the whole screen. */
 :root.fit { --key-h: clamp(46px, calc((var(--app-h) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)) * .07), 64px); }
 :root.fit .app { position: fixed; top: 0; left: 0; right: 0; height: var(--app-h); }
-:root.fit .glow { bottom: auto; height: var(--app-h); }
+:root.fit .glow { bottom: auto; height: var(--app-h); background: var(--backdrop); background-color: var(--bg); }
 .top { display: flex; align-items: center; justify-content: space-between; height: 40px; flex: none; }
 .date { font-weight: 600; font-size: 15px; }
 
