@@ -836,7 +836,7 @@
           <div class="row"><span>Bank spends this month</span>${calc('salBank', 'num neg')}</div>
           <div class="row small">${calc('salWho')}</div>
           <div class="row"><span>Card bills paid this month</span>${calc('salPaid', 'num neg')}</div>
-          <div class="row"><span>Piggy bank (kept aside)</span>${calc('salEmerg', 'num neg')}</div>
+          <div class="row"><span>Piggy bank so far (kept aside)</span>${calc('salEmerg', 'num neg')}</div>
           <div class="row total"><span>Bank balance</span><b class="big">${calc('salLeft')}</b></div>
         </div>
         <h3>Money in or out</h3>

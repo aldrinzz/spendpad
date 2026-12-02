@@ -990,9 +990,10 @@
     if (s.paid) lines.push(['− Card bills paid this month', money(-s.paid)]);
     const fund = s.emergencyPlanned || 0, pig = r2(s.emergency - fund);
     if (fund) lines.push(['− Emergency fund, kept aside', money(-fund)]);
-    if (pig) lines.push(['− Piggy bank, kept aside', money(-pig)]);
+    if (pig) lines.push(['− Piggy bank so far, kept aside', money(-pig)]);
     lines.push(['= Bank balance', money(s.left)]);
-    return { text: [`Bank balance: **${money(s.left)}**. It's the bank account less what's kept aside in it (the piggy bank${fund ? ' and the emergency fund' : ''}). Card and UPI spends only leave the bank when the card bill is paid.`], lines };
+    const p = c.r.piggy, grows = p && p.perDay > 0 && !p.lastDay ? ` It goes down by ${money(p.perDay)} each morning, as that day's share goes into the piggy bank.` : '';
+    return { text: [`Bank balance: **${money(s.left)}**. It's the bank account less what's kept aside in it (the piggy bank so far${fund ? ' and the emergency fund' : ''}). Card and UPI spends only leave the bank when the card bill is paid.${grows}`], lines };
   }
   function whyCard(c) {
     const k = c.r.card, N = namer(c.today), pay = addDays(k.cycle.end, 1);

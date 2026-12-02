@@ -604,13 +604,15 @@
   // The piggy bank is kept aside in the bank. Money spent from it leaves the bank when the spend does (Bank)
   // or when the card bill that holds it is paid (Card/UPI), so what's kept aside drops at that moment and the
   // Bank balance doesn't move. Spends paid from next month's money show from the 1st.
+  // This month's share is kept aside as it goes into the piggy bank, a day's share each morning (not the whole
+  // month's on its first day), so the Bank balance steps down by that share each morning.
   function salary(cfg, entries, day) {
     const o = monthOpen(cfg, entries, monthOf(day)), next = addDays(day, 1);
     const t = monthTotals(entries, o.from, next, e => e.type === 'advance');
     let piggyOut = 0;
     for (const e of entries) if (e.type === 'piggy' && e.method === 'bank' && e.date >= o.from && e.date <= day) piggyOut += e.amount;
     const pc = piggyCard(cfg, entries, o.from, day);
-    const kept = r2(o.emergency - piggyOut - pc.paidNow + pc.owedBefore);
+    const kept = r2(o.emergency - o.saved + piggy(cfg, entries, day).growing - piggyOut - pc.paidNow + pc.owedBefore);
     return {
       total: o.salary, s1: o.s1, s2: o.s2, inStart: o.inStart, opening: o.opening, carried: o.carried, startDate: o.from,
       fixed: o.fixed, fixedCard: o.fixedCard, fixedList: o.inStart ? [] : o.fixedList, emergency: kept,
