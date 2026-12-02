@@ -21,18 +21,24 @@
   try { sessionStorage.removeItem('spendpad.healed'); } catch (e) { /* no storage */ }
   const $ = sel => document.querySelector(sel);
   const $$ = sel => document.querySelectorAll(sel);
-  // iPhone home-screen app: iOS can open it with the screen's height measured a little short, leaving a band at
-  // the bottom until something is scrolled. The app is drawn under the status bar there, so it covers the whole
-  // screen: size it from the screen itself. Only when it fills the screen's width (not an iPad window), and
-  // never smaller than what iOS reports. Android and Safari keep sizing from the viewport as before.
+  // The app's height, measured here rather than left to 100dvh: Chrome on Android can open the app with 100dvh
+  // stuck at the height before its bars appeared (56px taller than the screen, until the keyboard comes up).
+  // iPhone home-screen app (drawn under the status bar, filling the screen's width): iOS shows the app only down
+  // to the height it reports, the screen less the status bar (848 of the XR's 896), and fills the rest at the
+  // bottom with the page's background colour, the home bar on it. Nothing drawn there shows. So the app ends
+  // where iOS's measure ends, needs no room of its own for the home bar (.ios-strip), and fades into that colour.
+  // While typing, a shrinking height is the keyboard: the app keeps its size.
   const fitScreen = () => {
     const root = document.documentElement, app = $('.app');
+    if (!app) return;
+    const was = parseFloat(root.style.getPropertyValue('--app-h')) || 0, el = document.activeElement;
+    if (innerHeight < was && el && /^(INPUT|TEXTAREA)$/.test(el.tagName)) return;
     const long = Math.max(screen.width, screen.height), short = Math.min(screen.width, screen.height), land = innerWidth > innerHeight;
-    const under = navigator.standalone === true && !!app && parseFloat(getComputedStyle(app).paddingTop) > 0
-      && Math.abs(innerWidth - (land ? long : short)) <= 1;
-    if (!under) { root.classList.remove('fit'); return; }
-    root.style.setProperty('--app-h', Math.max(innerHeight, root.clientHeight, land ? short : long) + 'px');
-    root.classList.add('fit');
+    const under = navigator.standalone === true && parseFloat(getComputedStyle(app).paddingTop) > 0 && Math.abs(innerWidth - (land ? long : short)) <= 1;
+    root.style.setProperty('--app-h', innerHeight + 'px');
+    root.classList.toggle('fit', under);
+    root.classList.toggle('ios-strip', under && (land ? short : long) - innerHeight >= 20);
+    root.classList.add('sized');
   };
   // "screen info" in Ask: how this phone measures its screen, at launch and since (to fix the strip at the bottom of
   // the iPhone home-screen app). Only read on this phone and shown there; never stored or sent anywhere.
@@ -51,6 +57,8 @@
   noteScreen('At launch');
   for (const name of ['resize', 'orientationchange', 'pageshow']) addEventListener(name, () => { fitScreen(); noteScreen('Last resize'); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) fitScreen(); });
+  document.addEventListener('focusout', () => setTimeout(fitScreen, 300)); // the keyboard has gone
+  requestAnimationFrame(() => requestAnimationFrame(fitScreen));
   setTimeout(() => { fitScreen(); noteScreen('0.4 s after launch'); }, 400); setTimeout(() => { fitScreen(); noteScreen('1.5 s after launch'); }, 1500);
   addEventListener('touchend', () => setTimeout(() => noteScreen('After the first touch'), 700), { once: true, passive: true });
   // Whole rupees as ₹500; amounts with paise as ₹99.50. A word joiner (U+2060) keeps a minus with its ₹
