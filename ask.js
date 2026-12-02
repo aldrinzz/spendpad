@@ -680,7 +680,7 @@
     if (q.topic === 'bank') {
       // What's kept aside: the emergency fund (if a month still has one) and the piggy bank.
       const kept = [s.emergencyPlanned ? `the ${money(s.emergencyPlanned)} emergency fund` : '', s.emergency - s.emergencyPlanned > 0 ? `the ${money(s.emergency - s.emergencyPlanned)} piggy bank` : '']
-        .concat(s.inStart && s.fixed ? [`the ${money(s.fixed)} of fixed costs still to pay`] : []).filter(Boolean);
+        .concat(s.inStart && s.fixed ? [`this month's ${money(s.fixed)} of fixed costs`] : []).filter(Boolean);
       return { text: [`Bank balance: **${money(s.left)}**${kept.length ? `, after keeping aside ${kept.join(' and ')}` : ''}.`] };
     }
     if (q.topic === 'emergency') {
@@ -983,7 +983,7 @@
   function whyBank(c) {
     const s = c.r.salary, N = namer(c.today), P = N.month(shift(c.r.daily.month, -1));
     const lines = s.inStart
-      ? [[`In the bank on ${N.day(s.startDate)}`, money(s.opening + s.fixed)]].concat(s.fixed ? [['− Fixed costs still to pay', money(-s.fixed)]] : [])
+      ? [[`In the bank on ${N.day(s.startDate)}, before this month's fixed costs`, money(s.opening + s.fixed)]].concat(s.fixed ? [["− This month's fixed costs", money(-s.fixed)]] : [])
       : [[`Left over from ${P}`, money(s.carried)], ['+ Salaries', money(s.total)], ['− Fixed costs from the bank', money(-s.fixed)]];
     if (s.bankIn) lines.push(['+ Money in this month', money(s.bankIn)]);
     if (s.bank) lines.push(['− Bank spends this month', money(-s.bank)]);
@@ -1031,7 +1031,7 @@
   }
   function whyFresh(c) {
     const st = c.r.cfg.start, N = namer(c.today);
-    return { text: [`Start fresh (⚙ Settings) takes the numbers as they are right then: the bank balance, fixed costs still to pay that month, this cycle's Card and UPI spends, any card bill not paid yet, and the daily limit. The app counts from there; anything logged before it is taken as already inside those numbers.${st.date ? ` The last fresh start was on ${N.day(st.date)}.` : ''}`] };
+    return { text: [`Start fresh (⚙ Settings) takes the numbers as they are right then: the bank balance (plus any of that month's fixed costs already paid), all of that month's fixed costs, this cycle's Card and UPI spends, any card bill not paid yet, and the daily limit. The app counts from there; anything logged before it is taken as already inside those numbers.${st.date ? ` The last fresh start was on ${N.day(st.date)}.` : ''}`] };
   }
   function whyCap(c) {
     const cap = c.r.cfg.dailyCap;

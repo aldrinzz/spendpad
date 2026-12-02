@@ -34,10 +34,25 @@
     root.style.setProperty('--app-h', Math.max(innerHeight, root.clientHeight, land ? short : long) + 'px');
     root.classList.add('fit');
   };
+  // "screen info" in Ask: how this phone measures its screen, at launch and since (to fix the strip at the bottom of
+  // the iPhone home-screen app). Only read on this phone and shown there; never stored or sent anywhere.
+  const probe = css => { const el = document.createElement('div'); el.style.cssText = 'position:fixed;left:-20px;top:0;width:1px;visibility:hidden;pointer-events:none;' + css; document.body.appendChild(el); const cs = getComputedStyle(el), out = { h: Math.round(el.getBoundingClientRect().height * 10) / 10, top: parseFloat(cs.paddingTop) || 0, bottom: parseFloat(cs.paddingBottom) || 0 }; el.remove(); return out; };
+  const lowestHit = () => { let lo = 0, hi = Math.max(screen.height, innerHeight) + 60; while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (document.elementFromPoint(Math.round(innerWidth / 2), mid)) lo = mid; else hi = mid; } return lo; };
+  function screenInfo() {
+    const vv = window.visualViewport, ins = probe('padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom);height:0'), app = $('.app'), pad = $('#pad');
+    return { inner: innerHeight, client: document.documentElement.clientHeight, vv: vv ? Math.round(vv.height * 10) / 10 : null, vvTop: vv ? Math.round(vv.offsetTop) : null,
+      screen: screen.height, vh: probe('height:100vh').h, dvh: probe('height:100dvh').h, svh: probe('height:100svh').h, lvh: probe('height:100lvh').h,
+      top: ins.top, bottom: ins.bottom, app: app ? Math.round(app.getBoundingClientRect().height) : null, keys: pad ? Math.round(pad.getBoundingClientRect().bottom) : null,
+      hit: lowestHit(), fit: document.documentElement.classList.contains('fit'), home: navigator.standalone === true, kb: !!(document.activeElement && document.activeElement.tagName === 'INPUT') };
+  }
+  const screenLog = [];
+  const noteScreen = label => { try { const i = screenLog.findIndex(x => x[0] === label); const v = [label, screenInfo()]; if (i >= 0 && label === 'Last resize') screenLog[i] = v; else if (i < 0) screenLog.push(v); } catch (e) { /* measuring only */ } };
   fitScreen();
-  for (const name of ['resize', 'orientationchange', 'pageshow']) addEventListener(name, fitScreen);
+  noteScreen('At launch');
+  for (const name of ['resize', 'orientationchange', 'pageshow']) addEventListener(name, () => { fitScreen(); noteScreen('Last resize'); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) fitScreen(); });
-  setTimeout(fitScreen, 400); setTimeout(fitScreen, 1500);
+  setTimeout(() => { fitScreen(); noteScreen('0.4 s after launch'); }, 400); setTimeout(() => { fitScreen(); noteScreen('1.5 s after launch'); }, 1500);
+  addEventListener('touchend', () => setTimeout(() => noteScreen('After the first touch'), 700), { once: true, passive: true });
   // Whole rupees as ₹500; amounts with paise as ₹99.50. A word joiner (U+2060) keeps a minus with its ₹
   // when a line wraps.
   const inr = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 0 });
@@ -737,8 +752,12 @@
   function runAsk(text, q) {
     text = String(text || '').trim();
     if (!text) return;
-    q = q || Ask.follow(askState.pending, Ask.parse(text, view.day));
-    const a = Ask.answer(q, askCtx());
+    const iOS = /OS (\d+)_(\d+)/.exec(navigator.userAgent);
+    const showScreen = s => `inner ${s.inner} · client ${s.client} · visual ${s.vv} (top ${s.vvTop}) · screen ${s.screen} · vh ${s.vh} · dvh ${s.dvh} · svh ${s.svh} · lvh ${s.lvh} · safe top ${s.top} · safe bottom ${s.bottom} · app ${s.app} · keys end ${s.keys} · lowest touch ${s.hit}${s.fit ? ' · fit' : ''}${s.home ? ' · home screen' : ''}${s.kb ? ' · keyboard' : ''}`;
+    const a = /^screen info$/i.test(text)
+      ? { text: [`Screen measurements${iOS ? ` (reports iOS ${iOS[1]}.${iOS[2]})` : ''}, to fix the bottom of the screen. Only on this phone; nothing is sent anywhere.`]
+          .concat(screenLog.concat([['Now', screenInfo()]]).map(([label, s]) => `**${label}:** ${showScreen(s)}`)), lines: [], options: [], chips: [] }
+      : Ask.answer(q = q || Ask.follow(askState.pending, Ask.parse(text, view.day)), askCtx());
     askState.log.push({ you: true, text }, { a });
     if (askState.log.length > 40) askState.log.splice(0, askState.log.length - 40);
     askState.pending = a.pending;
@@ -827,8 +846,8 @@
       return head('Bank balance') + `
         <div class="group">
           ${s.inStart
-            ? `<div class="row"><span>In the bank on ${fmtDate(s.startDate)}</span>${calc('salOpening', 'num')}</div>
-               ${s.fixed ? `<div class="row"><span>Fixed costs still to pay</span>${calc('salFixed', 'num neg')}</div>` : ''}`
+            ? `<div class="row"><span>In the bank on ${fmtDate(s.startDate)}, before this month’s fixed costs</span>${calc('salOpening', 'num')}</div>
+               ${s.fixed ? `<div class="row"><span>This month’s fixed costs</span>${calc('salFixed', 'num neg')}</div>` : ''}`
             : `<div class="row"><span>Left over from ${monthName(B.shiftMonth(mk, -1))}</span>${calc('salCarried', 'num')}</div>
                <div class="row"><span>Combined salary</span>${calc('salTotal', 'num')}</div>
                <div class="row"><span>Fixed costs from the bank</span>${calc('salFixed', 'num neg')}</div>`}
@@ -953,8 +972,8 @@
         <div class="group">${moneyField('Say No below', 'askFloor', cfg.askFloor, { hint: 'a month’s daily limit' })}</div>
         <h3>Start fresh</h3>
         <div class="group">
-          ${freshField('Bank balance now', 'fBank')}
-          ${freshField('Fixed costs still to pay', 'fFixed', '', 'this month')}
+          ${freshField('Bank balance now', 'fBank', '', '+ this month’s fixed costs already paid')}
+          ${freshField('This month’s fixed costs', 'fFixed', '', 'all of them, paid or not')}
           ${freshField('Card spends this cycle', 'fCard')}
           ${freshField('UPI spends this cycle', 'fUpi')}
           ${freshField('Card bill not paid yet', 'fBill')}
