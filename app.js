@@ -21,6 +21,23 @@
   try { sessionStorage.removeItem('spendpad.healed'); } catch (e) { /* no storage */ }
   const $ = sel => document.querySelector(sel);
   const $$ = sel => document.querySelectorAll(sel);
+  // iPhone home-screen app: iOS can open it with the screen's height measured a little short, leaving a band at
+  // the bottom until something is scrolled. The app is drawn under the status bar there, so it covers the whole
+  // screen: size it from the screen itself. Only when it fills the screen's width (not an iPad window), and
+  // never smaller than what iOS reports. Android and Safari keep sizing from the viewport as before.
+  const fitScreen = () => {
+    const root = document.documentElement, app = $('.app');
+    const long = Math.max(screen.width, screen.height), short = Math.min(screen.width, screen.height), land = innerWidth > innerHeight;
+    const under = navigator.standalone === true && !!app && parseFloat(getComputedStyle(app).paddingTop) > 0
+      && Math.abs(innerWidth - (land ? long : short)) <= 1;
+    if (!under) { root.classList.remove('fit'); return; }
+    root.style.setProperty('--app-h', Math.max(innerHeight, root.clientHeight, land ? short : long) + 'px');
+    root.classList.add('fit');
+  };
+  fitScreen();
+  for (const name of ['resize', 'orientationchange', 'pageshow']) addEventListener(name, fitScreen);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) fitScreen(); });
+  setTimeout(fitScreen, 400); setTimeout(fitScreen, 1500);
   // Whole rupees as ₹500; amounts with paise as ₹99.50. A word joiner (U+2060) keeps a minus with its ₹
   // when a line wraps.
   const inr = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 0 });
