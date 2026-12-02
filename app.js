@@ -38,6 +38,8 @@
     root.style.setProperty('--app-h', innerHeight + 'px');
     root.classList.toggle('fit', under);
     root.classList.toggle('ios-strip', under && (land ? short : long) - innerHeight >= 20);
+    // Installed on Android: its own bars above and below the app (see styles.css).
+    root.classList.toggle('android-app', /Android/i.test(navigator.userAgent) && matchMedia('(display-mode: standalone), (display-mode: minimal-ui)').matches);
     root.classList.add('sized');
   };
   // "screen info" in Ask: how this phone measures its screen, at launch and since (to fix the strip at the bottom of

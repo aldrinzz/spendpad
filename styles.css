@@ -3,6 +3,8 @@
   --dial-s: 68%; --dial-l: 36%; /* its colour's saturation and lightness (the hue follows what's left) */
   /* Lavender dusk. --bg is the solid base (sheets, toast text); the page itself shows --backdrop. */
   --bg: #F6F1FB;
+  --bar-top: #F4EFFB; /* Android's status bar (theme-color) */
+  --bar-bottom: transparent; /* Android's navigation bar is dark (manifest): no fade in the light theme */
   --backdrop: radial-gradient(60% 40% at 10% 0%, rgba(170, 140, 230, .32), transparent 70%),
               radial-gradient(55% 35% at 100% 100%, rgba(250, 180, 160, .30), transparent 70%),
               linear-gradient(165deg, #F4EFFB 0%, #ECE2F8 45%, #FBEAE4 100%);
@@ -40,6 +42,8 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #211A38;
+    --bar-top: #211A38;
+    --bar-bottom: #211A38;
     --backdrop: radial-gradient(60% 40% at 10% 0%, rgba(160, 120, 255, .24), transparent 70%),
                 radial-gradient(55% 35% at 100% 100%, rgba(255, 150, 170, .12), transparent 70%),
                 linear-gradient(165deg, #1C1733 0%, #2B2050 50%, #1A1428 100%);
@@ -119,6 +123,11 @@ input { -webkit-user-select: text; user-select: text; }
 :root.ios-strip { --key-h: clamp(46px, calc((var(--app-h) - env(safe-area-inset-top, 0px)) * .07), 64px); }
 :root.ios-strip .entry { padding-bottom: 12px; }
 :root.ios-strip .glow { bottom: auto; height: var(--app-h); }
+/* Android home-screen app (.android-app, see app.js): Android's status and navigation bars sit outside the app, each
+   one flat colour (theme-color; the manifest's). The backdrop fades into each at its edge, so there's no line. */
+:root.android-app .glow::before, :root.android-app .glow::after { content: ""; position: absolute; z-index: 1; left: 0; right: 0; height: 96px; }
+:root.android-app .glow::before { top: 0; background: linear-gradient(to bottom, var(--bar-top), transparent); }
+:root.android-app .glow::after { bottom: 0; background: linear-gradient(to bottom, transparent, var(--bar-bottom)); }
 :root.ios-strip .glow::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 120px; background: linear-gradient(to bottom, transparent, var(--bg)); }
 .top { display: flex; align-items: center; justify-content: space-between; height: 40px; flex: none; }
 .date { font-weight: 600; font-size: 15px; }
