@@ -347,7 +347,9 @@ input { -webkit-user-select: text; user-select: text; }
   transform: translate(-50%, 16px); opacity: 0; pointer-events: none;
   transition: transform .3s cubic-bezier(.2, .9, .3, 1.2), opacity .2s;
 }
-.toast.show { transform: translate(-50%, 0); opacity: 1; pointer-events: auto; }
+.toast.show { transform: translate(-50%, 0); opacity: 1; }
+/* Only its Undo button takes taps: the message lets them through to what's underneath (today's spends). */
+.toast.show button { pointer-events: auto; }
 .toast:not(:has(button)) { padding-right: 16px; }
 .toast span { white-space: normal; line-height: 1.3; }
 .toast button { padding: 10px 16px; border-radius: 999px; background: color-mix(in srgb, var(--bg) 16%, transparent); font-weight: 700; }
@@ -556,3 +558,13 @@ input { -webkit-user-select: text; user-select: text; }
 #whoChip { min-height: 44px; }
 .alert-btns .btn, .alert-btns .btn.small { min-height: 44px; }
 .list .note-btn { min-height: 44px; align-self: stretch; }
+
+/* ---------- the card's usage on the Card owed tile: full at the line to stay under ----------
+   Laid over the tile, so the tile stays the same height: the figure at the end of the "Card owed" line, the bar
+   along the bottom edge. */
+.util { position: absolute; inset: 0; pointer-events: none; }
+.util[hidden] { display: none; }
+.util .bar { position: absolute; left: 12px; right: 12px; bottom: 4px; height: 4px; margin: 0; }
+.util-text { position: absolute; top: 9px; right: 12px; font-size: 11px; line-height: 15px; font-weight: 600; color: var(--muted); font-family: var(--num); font-variant-numeric: tabular-nums; }
+.util.over .util-text { color: var(--bad); }
+#cardTile .label { white-space: nowrap; }

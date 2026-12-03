@@ -8,7 +8,7 @@
   // version needs the matching budget.js and index.html: if they aren't there, drop the cached copies and load
   // again from the network (once per tab, so a real outage can't loop).
   const fits = B && typeof B.dayRun === 'function' && typeof B.piggy === 'function' && typeof B.dailyLimitFor === 'function'
-    && ['ringArc', 'piggyVal', 'asks', 'pigFill', 'askBar', 'todayList'].every(id => document.getElementById(id));
+    && ['ringArc', 'piggyVal', 'asks', 'pigFill', 'askBar', 'todayList', 'cardUtil'].every(id => document.getElementById(id));
   if (!fits) {
     let again = false;
     try { again = !sessionStorage.getItem('spendpad.healed'); sessionStorage.setItem('spendpad.healed', '1'); } catch (e) { /* no storage: don't loop */ }
@@ -181,7 +181,8 @@
   const sameField = (f, a, b) => sheetValue(f, a) === sheetValue(f, b);
   function setDeleted(id, deleted) { editEntry(id, 'deleted', deleted); }
   function setNote(id, note) { editEntry(id, 'note', note || ''); }
-  // A spend just entered can be switched to "from next month's money" ('advance') and back, from the strip.
+  // A spend's type: 'spread', 'piggy', or back to 'spend' ('advance', from next month's money, can no longer be
+  // chosen; a spend marked so earlier can still be put back on its day, from the strip).
   function setType(id, type) { editEntry(id, 'type', type); }
   function setSettings(pairs) {
     const t = Date.now();
@@ -240,6 +241,16 @@
     $('#cardDue').textContent = c.bill.overdue ? 'Overdue since ' + fmtDate(c.bill.overdueSince)
       : c.bill.left > 0 ? 'Bill out · pay it now' : 'Pay on ' + fmtDate(payDay(c)) + ' · ' + inDays(c.cycle.closesIn + 1);
     $('#cardTile').classList.toggle('overdue', c.bill.overdue);
+    // How much of the card limit is used, against the line to stay under (e.g. 30%): the bar is full at that
+    // line, amber from 80% of it, red past it (as on the Card screen).
+    const u = c.util, uf = u.safe ? u.used / u.safe : 0, ut = $('#cardUtil');
+    ut.hidden = !u.limit;
+    if (u.limit) {
+      ut.querySelector('i').style.width = Math.max(0, Math.min(1, uf)) * 100 + '%';
+      ut.querySelector('i').className = uf > 1 ? 'bad' : uf >= 0.8 ? 'warn' : '';
+      ut.querySelector('.util-text').textContent = `${uf > 1 ? Math.ceil(u.pct - 1e-9) : Math.floor(u.pct + 1e-9)}%/${u.safePct}%`;
+      ut.classList.toggle('over', uf > 1);
+    }
     paintPiggy(animate);
 
     countTo($('#cycleCard'), c.cycle.card, animate);
@@ -580,17 +591,20 @@
     } else if (strip.mode === 'type') {
       body = `<div class="strip-type"><input id="stripInput" type="text" placeholder="Type a note" maxlength="60" autocomplete="off" enterkeyhint="done"><button type="button" class="nchip hi" data-strip="save">Save</button></div>`;
     } else {
-      // First chip: pay for this spend out of next month's money instead of today's limit (tap again to undo).
-      const nextChip = e ? `<button type="button" class="nchip next${adv ? ' hi' : ''}" data-strip="next" aria-pressed="${adv}">${adv ? '✓ ' : ''}From ${payMonth(e)}</button>` : '';
+      // "From next month's money" is gone; a spend marked so earlier shows its ✓ chip (first) to put it back on its
+      // day, and keeps the chip while the strip is open, so a mistaken tap can be undone.
+      if (adv) strip.keepNext = true;
+      const nextChip = e && (adv || strip.keepNext) ? `<button type="button" class="nchip next${adv ? ' hi' : ''}" data-strip="next" aria-pressed="${adv}">${adv ? '✓ ' : ''}From ${payMonth(e)}</button>` : '';
       // In a month using last month's piggy bank: pay for this spend out of it (only if it has enough).
       const p = view.piggy;
       const pigChip = e && p.open && (pig || p.toSpend >= e.amount)
         ? `<button type="button" class="nchip next${pig ? ' hi' : ''}" data-strip="piggy" aria-pressed="${pig}">${pig ? '✓ ' : ''}From piggy bank</button>` : '';
-      // A spend that takes today over: pay the overspend back slowly instead of all of it tomorrow.
+      // A spend that takes today over: pay the overspend back slowly instead of all of it tomorrow. The last chip,
+      // after the notes, so it isn't tapped by mistake.
       const spreadChip = e && (spr || (e.type === 'spend' && e.date === view.day && d.left < 0))
         ? `<button type="button" class="nchip next${spr ? ' hi' : ''}" data-strip="spread" aria-pressed="${spr}">${spr ? '✓ ' : ''}Spread it</button>` : '';
-      body = '<div class="chips">' + pigChip + spreadChip + nextChip + quickNotes().map((n, i) => `<button type="button" class="nchip${n.subs.length ? ' more' : ''}" data-note="${i}">${esc(n.name)}</button>`).join('') +
-        '<button type="button" class="nchip type" data-strip="type">✎ Type</button></div>';
+      body = '<div class="chips">' + nextChip + pigChip + quickNotes().map((n, i) => `<button type="button" class="nchip${n.subs.length ? ' more' : ''}" data-note="${i}">${esc(n.name)}</button>`).join('') +
+        '<button type="button" class="nchip type" data-strip="type">✎ Type</button>' + spreadChip + '</div>';
     }
     el.innerHTML = `<div class="strip-head"><span class="saved">${strip.fromList ? '' : '<span class="ok">✓</span>'}${saved}</span><button type="button" data-strip="undo">${strip.fromList ? 'Delete' : 'Undo'}</button><button type="button" class="strip-x" data-strip="close" aria-label="Close">✕</button></div>` + body;
     el.hidden = false;
