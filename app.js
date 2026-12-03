@@ -212,6 +212,7 @@
     if (strip && (!data.entries[strip.id] || data.entries[strip.id].deleted)) hideStrip();
     view.day = day;
     const { daily: d, card: c, salary: s, cfg } = view;
+    maybeSurprise();
 
     $('#dateLabel').textContent = fmtDate(day, true);
 
@@ -763,6 +764,96 @@
     setSettings({ ['fixed:' + target]: list });
   }
 
+  // ---------- a one-off surprise ----------
+  // Typing "surprise" in Ask opens a screen to write a letter for the other phone. It's kept in the synced settings
+  // (the Google Sheet), never in the app's code. The other phone shows it once: the keypad's digits all read 5, a few
+  // taps around the screen bring up a lock, and the lock opens to the letter, with Copy and Close. Closing it clears
+  // it from the Sheet. The phone that wrote it never shows it, except as a preview.
+  let surpriseOn = null;
+  const SURPRISE_TAPS = 5;
+  const surpriseNow = () => { const s = data.settings.surprise; return s && s.v && s.v.text && s.v.id ? s.v : null; };
+  function maybeSurprise() {
+    const s = surpriseNow();
+    if (!s || surpriseOn || s.from === device.owner || device.surpriseSeen === s.id) return;
+    showSurprise(s, false);
+  }
+  function showSurprise(s, preview) {
+    surpriseOn = { s, preview, taps: 0, open: false };
+    hideStrip();
+    if (sheetName) closeSheet();
+    for (const b of $$('#pad [data-k]')) if (/^\d$/.test(b.dataset.k)) { b.dataset.was = b.textContent; b.textContent = '5'; }
+    const el = document.createElement('div');
+    el.id = 'surprise';
+    el.className = 'surprise';
+    el.innerHTML = '<div class="sp-lock" hidden><button type="button" class="sp-lock-btn" aria-label="Open"><span class="sp-icon">🔒</span></button><p>Tap to open</p></div>';
+    el.addEventListener('click', onSurpriseTap);
+    document.body.appendChild(el);
+  }
+  function onSurpriseTap(ev) {
+    const o = surpriseOn;
+    if (!o || o.open) return; // the letter's own buttons handle their taps
+    if (ev.target.closest('.sp-lock-btn')) { openSurprise(); return; }
+    o.taps++;
+    const h = document.createElement('span');
+    h.className = 'sp-heart';
+    h.textContent = '❤';
+    h.style.left = ev.clientX + 'px';
+    h.style.top = ev.clientY + 'px';
+    document.body.appendChild(h);
+    setTimeout(() => h.remove(), 1200);
+    buzz(8);
+    if (o.taps >= SURPRISE_TAPS) $('#surprise .sp-lock').hidden = false;
+  }
+  function openSurprise() {
+    const o = surpriseOn, el = $('#surprise');
+    o.open = true;
+    buzz(20);
+    el.querySelector('.sp-icon').textContent = '🔓';
+    el.querySelector('.sp-lock').classList.add('opening');
+    setTimeout(() => {
+      if (surpriseOn !== o) return;
+      el.innerHTML = `<div class="sp-card" role="dialog" aria-modal="true" aria-label="${esc(o.s.title || 'A letter')}">
+        ${o.s.title ? `<h2>${esc(o.s.title)}</h2>` : ''}
+        <div class="sp-text">${esc(o.s.text)}</div>
+        <p class="sp-note">Copy it if you’d like to keep it: it won’t show again.</p>
+        <div class="sp-btns"><button type="button" class="btn" data-sp="copy">Copy letter</button><button type="button" class="btn ghost" data-sp="close">Close</button></div>
+      </div>`;
+      el.classList.add('open');
+      el.querySelector('.sp-card').addEventListener('click', ev => {
+        const b = ev.target.closest('[data-sp]');
+        if (!b) return;
+        if (b.dataset.sp === 'copy') copySurprise(b); else closeSurprise();
+      });
+    }, 550);
+  }
+  async function copySurprise(btn) {
+    const s = surpriseOn.s, text = (s.title ? s.title + '\n\n' : '') + s.text;
+    let ok = false;
+    try { await navigator.clipboard.writeText(text); ok = true; } catch (e) {
+      const t = document.createElement('textarea');
+      t.value = text; t.setAttribute('readonly', ''); t.style.cssText = 'position:fixed;top:-1000px;opacity:0';
+      document.body.appendChild(t); t.select();
+      try { ok = document.execCommand('copy'); } catch (e2) { ok = false; }
+      t.remove();
+    }
+    btn.textContent = ok ? 'Copied ✓' : 'Select the text to copy it';
+    buzz(10);
+  }
+  function closeSurprise() {
+    const o = surpriseOn;
+    if (!o) return;
+    for (const b of $$('#pad [data-k]')) if (b.dataset.was != null) { b.textContent = b.dataset.was; delete b.dataset.was; }
+    const el = $('#surprise');
+    if (el) el.remove();
+    surpriseOn = null;
+    if (!o.preview) {
+      device.surpriseSeen = o.s.id;
+      saveDevice();
+      const cur = surpriseNow();
+      if (cur && cur.id === o.s.id) setSettings({ surprise: null });
+    }
+  }
+
   // ---------- ask ----------
   // The conversation lives in memory only: it's gone when the app is closed, and never synced.
   const askState = { log: [], pending: null, draft: '' };
@@ -783,6 +874,7 @@
   function runAsk(text, q) {
     text = String(text || '').trim();
     if (!text) return;
+    if (/^surprise$/i.test(text)) { askState.draft = ''; openSheet('surprise'); return; }
     const iOS = /OS (\d+)_(\d+)/.exec(navigator.userAgent);
     const showScreen = s => `inner ${s.inner} · client ${s.client} · visual ${s.vv} (top ${s.vvTop}) · screen ${s.screen} · vh ${s.vh} · dvh ${s.dvh} · svh ${s.svh} · lvh ${s.lvh} · safe top ${s.top} · safe bottom ${s.bottom} · app ${s.app} · keys end ${s.keys} · lowest touch ${s.hit}${s.fit ? ' · fit' : ''}${s.home ? ' · home screen' : ''}${s.kb ? ' · keyboard' : ''}`;
     const a = /^screen info$/i.test(text)
@@ -804,6 +896,17 @@
     return cap != null && p.auto > cap ? cap : p.auto;
   }
   const SHEETS = {
+    surprise() {
+      const s = surpriseNow(), mine = s && s.from === device.owner;
+      return head('A surprise') + `
+        <p class="section-note">Write something for the other phone. It shows there once, the next time the app is opened: the keypad’s digits all turn to 5, a few taps bring up a lock, and the lock opens to it. Closing it clears it. It’s kept in your Google Sheet, never in the app’s code.</p>
+        <div class="group">
+          <label class="field col"><span>Heading</span><input id="spTitle" class="text" type="text" value="${mine ? esc(s.title || '') : ''}" placeholder="Optional" autocomplete="off"></label>
+          <label class="field col"><span>Letter</span><textarea id="spText" rows="10" autocomplete="off">${mine ? esc(s.text) : ''}</textarea></label>
+        </div>
+        <div class="sp-row"><button class="btn small ghost grow" type="button" data-act="surprisePreview">Preview</button><button class="btn small grow" type="button" data-act="surpriseSave">Save for the other phone</button></div>
+        ${s ? `<div class="sp-row"><p class="section-note sp-wait">${mine ? `Saved ${new Date(s.at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}, ${timeOf(s.at)}: waiting for the other phone.` : 'One from the other phone is waiting for this phone.'}</p>${mine ? '<button class="btn small ghost" type="button" data-act="surpriseCancel">Cancel it</button>' : ''}</div>` : ''}`;
+    },
     ask() {
       const log = askState.log;
       const intro = Ask.answer({ intent: 'help' }, askCtx());
@@ -1252,6 +1355,20 @@
     },
     editWhen(btn) { editWhen = btn.dataset.when; refreshSheet(); },
     limitWhen(btn) { limitWhen = btn.dataset.when; refreshSheet(); },
+    surpriseSave() {
+      const title = $('#spTitle').value.trim(), text = $('#spText').value.replace(/\s+$/, '');
+      if (!text.trim()) { restartAnim($('#spText'), 'shake'); return; }
+      setSettings({ surprise: { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), from: device.owner, title, text, at: Date.now() } });
+      toast('Saved: it shows on the other phone the next time it’s opened');
+      refreshSheet();
+    },
+    surprisePreview() {
+      const title = $('#spTitle').value.trim(), text = $('#spText').value.replace(/\s+$/, '');
+      if (!text.trim()) { restartAnim($('#spText'), 'shake'); return; }
+      closeSheet();
+      showSurprise({ id: 'preview', title, text }, true);
+    },
+    surpriseCancel() { setSettings({ surprise: null }); toast('Cancelled'); refreshSheet(); },
     showKey(btn) {
       const input = $('[data-dev="syncKey"]');
       if (!input) return;
