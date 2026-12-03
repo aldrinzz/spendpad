@@ -241,15 +241,20 @@
     $('#cardDue').textContent = c.bill.overdue ? 'Overdue since ' + fmtDate(c.bill.overdueSince)
       : c.bill.left > 0 ? 'Bill out · pay it now' : 'Pay on ' + fmtDate(payDay(c)) + ' · ' + inDays(c.cycle.closesIn + 1);
     $('#cardTile').classList.toggle('overdue', c.bill.overdue);
-    // How much of the card limit is used, against the line to stay under (e.g. 30%): the bar is full at that
-    // line, amber from 80% of it, red past it (as on the Card screen).
-    const u = c.util, uf = u.safe ? u.used / u.safe : 0, ut = $('#cardUtil');
+    // The card's use, as on the Card screen: the share of the limit used, a bar that's full at the line to stay
+    // under (e.g. 30%; amber from 80% of it, red past it) and the room left before that line. With no card limit
+    // set, the tile shows the pay date instead.
+    const u = c.util, uf = u.safe ? u.used / u.safe : 0, ut = $('#cardUtil'), level = uf > 1 ? 'bad' : uf >= 0.8 ? 'warn' : '';
     ut.hidden = !u.limit;
+    $('#cardDue').hidden = !!u.limit;
     if (u.limit) {
       ut.querySelector('i').style.width = Math.max(0, Math.min(1, uf)) * 100 + '%';
-      ut.querySelector('i').className = uf > 1 ? 'bad' : uf >= 0.8 ? 'warn' : '';
-      ut.querySelector('.util-text').textContent = `${uf > 1 ? Math.ceil(u.pct - 1e-9) : Math.floor(u.pct + 1e-9)}%/${u.safePct}%`;
-      ut.classList.toggle('over', uf > 1);
+      ut.querySelector('i').className = level;
+      ut.querySelector('.util-pct').textContent = pctText(u);
+      ut.querySelector('.util-pct').className = 'util-pct' + (level ? ' ' + level : '');
+      ut.querySelector('.util-room-label').textContent = u.room >= 0 ? `Room before ${u.safePct}%` : `Over ${u.safePct}% by`;
+      ut.querySelector('.util-room-amt').textContent = money(Math.abs(u.room));
+      ut.classList.toggle('over', u.room < 0);
     }
     paintPiggy(animate);
 

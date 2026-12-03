@@ -559,12 +559,21 @@ input { -webkit-user-select: text; user-select: text; }
 .alert-btns .btn, .alert-btns .btn.small { min-height: 44px; }
 .list .note-btn { min-height: 44px; align-self: stretch; }
 
-/* ---------- the card's usage on the Card owed tile: full at the line to stay under ----------
-   Laid over the tile, so the tile stays the same height: the figure at the end of the "Card owed" line, the bar
-   along the bottom edge. */
-.util { position: absolute; inset: 0; pointer-events: none; }
-.util[hidden] { display: none; }
-.util .bar { position: absolute; left: 12px; right: 12px; bottom: 4px; height: 4px; margin: 0; }
-.util-text { position: absolute; top: 9px; right: 12px; font-size: 11px; line-height: 15px; font-weight: 600; color: var(--muted); font-family: var(--num); font-variant-numeric: tabular-nums; }
-.util.over .util-text { color: var(--bad); }
+/* ---------- the card's use on the Card owed tile, as on the Card screen ----------
+   The share of the limit used at the end of the "Card owed" line, the bar (full at the line to stay under), and
+   the room left before that line. */
+.util { display: block; }
+.util[hidden], #cardDue[hidden] { display: none; }
+.util-pct { position: absolute; top: 8px; right: 12px; font-size: 12.5px; line-height: 15px; font-weight: 700; color: var(--ink); font-family: var(--num); font-variant-numeric: tabular-nums; }
+.util-pct.warn { color: var(--warn); }
+.util-pct.bad { color: var(--bad); }
+.util .bar { height: 5px; margin: 3px 0 3px; }
+.util-room { display: block; line-height: 1.1; }
+.util-room-label { display: block; font-size: 11.5px; color: var(--muted); }
+.util-room-amt { display: block; font-size: 13px; font-weight: 700; font-family: var(--num); font-variant-numeric: tabular-nums; }
+.util.over .util-room-amt { color: var(--bad); }
 #cardTile .label { white-space: nowrap; }
+/* Tighter than the other tiles, so it stays their height with the bar and the room in it. */
+#cardTile { gap: 0; padding-top: 8px; padding-bottom: 8px; }
+#cardTile .label { line-height: 14px; }
+#cardTile .value { line-height: 1.15; }
