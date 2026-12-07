@@ -581,6 +581,23 @@
     if (overdueAmount > cap) overdueAmount = cap;
     if (!overdueAmount) overdueSince = null;
     const paidAhead = Math.min(total, Math.max(0, -billLeft));
+    // What's still to pay of this cycle's Card, UPI and other charges. Payments clear older statements first; what a
+    // payment has beyond them pays the part it was for (its method: 'upi', else Card), and anything more than that
+    // part owes goes on to the others (Card, UPI, then fees and fixed costs).
+    const left = { card: cardAmt, upi: upiAmt, other: otherAmt };
+    let older = r2(billed);
+    const payments = entries.filter(e => e.type === 'pay' && e.date <= day)
+      .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.ts || 0) - (b.ts || 0)));
+    for (const p of payments) {
+      const toOlder = Math.max(0, Math.min(older, p.amount));
+      older = r2(older - toOlder);
+      let ahead = r2(p.amount - toOlder);
+      for (const k of p.method === 'upi' ? ['upi', 'card', 'other'] : ['card', 'upi', 'other']) {
+        const x = Math.min(ahead, Math.max(0, left[k]));
+        left[k] = r2(left[k] - x);
+        ahead = r2(ahead - x);
+      }
+    }
     const cycleDue = dueAfter(addDays(cyc.end, 1), cfg.dueDay);
     const next = billLeft > 0 ? { date: billDue, amount: billLeft } : { date: cycleDue, amount: Math.max(0, owed) };
     next.inDays = daysBetween(day, next.date);
@@ -593,7 +610,7 @@
       paid,
       credit: Math.max(0, -billLeft),
       bill: { left: Math.max(0, billLeft), due: billDue, overdue: overdueAmount > 0, overdueAmount, overdueSince, lateBy: overdueAmount > 0 ? daysBetween(overdueSince, day) : 0 },
-      cycle: { start: cyc.start, end: cyc.end, card: cardAmt, upi: upiAmt, other: otherAmt, total, paidAhead, net: total - paidAhead, due: cycleDue, closesIn: daysBetween(day, cyc.end) },
+      cycle: { start: cyc.start, end: cyc.end, card: cardAmt, upi: upiAmt, other: otherAmt, total, paidAhead, net: total - paidAhead, due: cycleDue, closesIn: daysBetween(day, cyc.end), left },
       next,
     };
   }

@@ -259,8 +259,9 @@
     }
     paintPiggy(animate);
 
-    countTo($('#cycleCard'), c.cycle.card, animate);
-    countTo($('#cycleUpi'), c.cycle.upi, animate);
+    // Still to pay of this cycle's Card and UPI spends, after payments (each payment counts for Card or UPI).
+    countTo($('#cycleCard'), c.cycle.left.card, animate);
+    countTo($('#cycleUpi'), c.cycle.left.upi, animate);
     countTo($('#monthBank'), s.bank, animate);
     const who = cfg['name' + device.owner];
     if ($('#whoChip').textContent !== who) { $('#whoChip').textContent = who; fitAmount(); }
@@ -695,7 +696,9 @@
     if (e.type === 'in') {
       return `<li><i class="pill in">In</i><span class="meta">${fmtDate(e.date)}, ${timeOf(e.ts)} · ${esc(name)}${e.note ? `<span class="note-text">${esc(e.note)}</span>` : ''}</span><b class="pos">+\u2060${money(e.amount)}</b><button class="del" type="button" data-act="del" data-id="${esc(e.id)}" aria-label="Delete">✕</button></li>`;
     }
-    const pill = e.type === 'pay' ? '<i class="pill pay">Paid</i>' : `<i class="pill ${METHOD[e.method] ? e.method : 'card'}">${METHOD[e.method] || 'Card'}</i>`;
+    const pill = e.type === 'pay'
+      ? `<button class="pay-for" type="button" data-act="payFor" data-id="${esc(e.id)}" aria-label="Paid for ${e.method === 'upi' ? 'UPI' : 'Card'}: tap to switch"><i class="pill pay">Paid · ${e.method === 'upi' ? 'UPI' : 'Card'}</i></button>`
+      : `<i class="pill ${METHOD[e.method] ? e.method : 'card'}">${METHOD[e.method] || 'Card'}</i>`;
     const when = (e.type === 'pay' ? fmtDate(e.date) + ', ' : '') + timeOf(e.ts);
     const spend = e.type === 'spend' || e.type === 'spread' || e.type === 'advance' || e.type === 'piggy', adv = e.type === 'advance' || e.type === 'piggy';
     const note = spend
@@ -728,6 +731,7 @@
   // The daily limit is changed in Settings, for this month only or from next month on (this month by default),
   // like salaries: changing this month keeps next month's limit as it was.
   let limitWhen = 'this';
+  let payFor = 'card'; // what the next card payment is for: 'card' or 'upi'
   const limitTarget = () => (limitWhen === 'next' ? B.shiftMonth(view.daily.month, 1) : view.daily.month);
   const limitSeg = () => `<div class="seg">${[['this', monthName(view.daily.month)], ['next', monthName(B.shiftMonth(view.daily.month, 1)) + ' onwards']].map(([k, label]) =>
     `<button type="button" data-act="limitWhen" data-when="${k}" class="${limitWhen === k ? 'on' : ''}">${label}</button>`).join('')}</div>`;
@@ -1043,6 +1047,7 @@
         </div>
         <h3>Record a bill payment</h3>
         <div class="group">
+          <div class="seg pay-seg">${[['card', 'For Card'], ['upi', 'For UPI']].map(([k, label]) => `<button type="button" data-act="payForNew" data-for="${k}" class="${payFor === k ? 'on' : ''}">${label}</button>`).join('')}</div>
           <div class="pay-row"><input id="payAmount" type="text" inputmode="decimal" placeholder="₹ amount paid" autocomplete="off"><button class="btn small" type="button" data-act="pay">Paid</button></div>
           ${pays.length ? `<ul class="list" style="margin-top:8px">${pays.map(entryRow).join('')}</ul>` : ''}
         </div>`;
@@ -1369,6 +1374,15 @@
       showSurprise({ id: 'preview', title, text }, true);
     },
     surpriseCancel() { setSettings({ surprise: null }); toast('Cancelled'); refreshSheet(); },
+    // What a payment paid: Card or UPI (after any older bill). Tap a recorded one to switch it.
+    payForNew(btn) { payFor = btn.dataset.for; refreshSheet(); },
+    payFor(btn) {
+      const e = data.entries[btn.dataset.id];
+      if (!e || e.deleted) return;
+      editEntry(e.id, 'method', e.method === 'upi' ? 'card' : 'upi');
+      buzz(10);
+      refreshSheet();
+    },
     showKey(btn) {
       const input = $('[data-dev="syncKey"]');
       if (!input) return;
@@ -1447,7 +1461,7 @@
       const n = B.parseMoney(input.value);
       if (!(n > 0) || n > 9999999) { restartAnim(input, 'shake'); return; }
       input.value = ''; // before addEntry rebuilds the sheet, so a second tap can't record it twice
-      addEntry({ type: 'pay', amount: n });
+      addEntry({ type: 'pay', amount: n, method: payFor });
       buzz(15);
       toast(money(n) + ' payment recorded');
       refreshSheet();

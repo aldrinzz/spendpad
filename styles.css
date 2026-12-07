@@ -600,3 +600,8 @@ input { -webkit-user-select: text; user-select: text; }
 .sp-row .sp-wait { flex: 1; margin: 0; }
 .field.col textarea { width: 100%; min-height: 220px; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--line); background: var(--field); color: inherit; font: 16px/1.45 system-ui, sans-serif; resize: vertical; -webkit-user-select: text; user-select: text; }
 @media (prefers-reduced-motion: reduce) { .sp-heart, .sp-lock-btn, .sp-lock, .sp-card { animation: none; } }
+
+/* ---------- a card payment says what it paid (Card or UPI): tap to switch ---------- */
+.pay-seg { margin-bottom: 8px; }
+.pay-for { display: flex; align-items: center; min-height: 44px; min-width: 44px; flex: none; }
+.pay-for .pill { pointer-events: none; }
